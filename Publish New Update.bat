@@ -16,6 +16,6 @@ if %ERRORLEVEL% NEQ 0 (
 echo.
 echo Release package updated in dist\release and pushed to GitHub!
 echo GitHub Actions will also publish the release automatically at:
-echo   https://github.com/aarush230908-lgtm/chroma-ncert/actions
+echo   https://github.com/aarush230908-lgtm/SpectraStudy/actions
 start "" "%~dp0dist\release"
 pause

@@ -46,7 +46,7 @@ UPDATES_DIR = Path.home() / ".spectrastudy_updates"
 DEFAULT_APP_META = {
     "app_name": "SpectraStudy",
     "version": "1.0.0",
-    "github_repo": "aarush230908-lgtm/chroma-ncert",
+    "github_repo": "aarush230908-lgtm/SpectraStudy",
     "manifest_url": "",
     "release_notes": "",
 }

@@ -126,7 +126,7 @@ Option B (Run directly): Double-click "SpectraStudy.exe"
   - Runs immediately without installation.
 
 Updates:
-  - SpectraStudy checks: github.com/{ver_meta.get('github_repo', 'aarush230908-lgtm/chroma-ncert')}
+  - SpectraStudy checks: github.com/{ver_meta.get('github_repo', 'aarush230908-lgtm/SpectraStudy')}
   - Click v{version} in the right inspector footer to check for updates.
 
 Important Notice (Gemini API & AI Accuracy):
@@ -289,7 +289,7 @@ def main() -> None:
     meta = {
         "app_name": "SpectraStudy",
         "version": "1.0.0",
-        "github_repo": "aarush230908-lgtm/chroma-ncert",
+        "github_repo": "aarush230908-lgtm/SpectraStudy",
         "manifest_url": "",
         "release_notes": "SpectraStudy release.",
     }
