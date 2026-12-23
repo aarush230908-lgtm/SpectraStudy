@@ -1,5 +1,5 @@
 @echo off
-title Publish New Chroma NCERT Update
+title Publish New SpectraStudy Update
 cd /d "%~dp0"
 set "PATH=C:\Program Files\Git\cmd;%PATH%"
 set /p RELNOTES="What changed in this update? (press Enter for default notes): "

@@ -1,5 +1,5 @@
 @echo off
-title Build Chroma NCERT Download Package
+title Build SpectraStudy Download Package
 cd /d "%~dp0"
 python build_release.py --bump none
 if %ERRORLEVEL% NEQ 0 (

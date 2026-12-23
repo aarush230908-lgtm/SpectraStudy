@@ -1,5 +1,5 @@
 @echo off
-title Connect & Push Chroma NCERT to GitHub
+title Connect & Push SpectraStudy to GitHub
 cd /d "%~dp0"
 set "PATH=C:\Program Files\Git\cmd;%PATH%"
 echo.

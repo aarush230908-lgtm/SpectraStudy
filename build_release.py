@@ -14,12 +14,12 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SPEC_FILE = ROOT / "Chroma NCERT.spec"
+SPEC_FILE = ROOT / "SpectraStudy.spec"
 VERSION_FILE = ROOT / "version.json"
 TOKEN_FILE = ROOT / ".github_token.txt"
-EXE_BUILT = ROOT / "dist" / "Chroma NCERT.exe"
+EXE_BUILT = ROOT / "dist" / "SpectraStudy.exe"
 RELEASE_DIR = ROOT / "dist" / "release"
-SETUP_CS = ROOT / "installer" / "ChromaSetup.cs"
+SETUP_CS = ROOT / "installer" / "SpectraSetup.cs"
 CSC_EXE = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
 
@@ -50,7 +50,7 @@ def sha256_file(path: Path) -> str:
 
 def stop_running_app() -> None:
     subprocess.run(
-        ["powershell", "-NoProfile", "-Command", 'Get-Process -Name "Chroma NCERT" -ErrorAction SilentlyContinue | Stop-Process -Force'],
+        ["powershell", "-NoProfile", "-Command", 'Get-Process -Name "SpectraStudy" -ErrorAction SilentlyContinue | Stop-Process -Force'],
         capture_output=True,
         check=False,
     )
@@ -61,7 +61,7 @@ def build_installer_exe(version: str, out_setup_exe: Path) -> None:
         raise FileNotFoundError(f".NET C# compiler not found at {CSC_EXE}")
     build_tmp = ROOT / "build" / "installer_tmp"
     build_tmp.mkdir(parents=True, exist_ok=True)
-    payload_gz = build_tmp / "ChromaPayload.gz"
+    payload_gz = build_tmp / "SpectraPayload.gz"
 
     print(f"[2/4] Compressing application payload -> {payload_gz.name}...")
     with EXE_BUILT.open("rb") as src_f, gzip.open(payload_gz, "wb", compresslevel=6) as gz_f:
@@ -77,16 +77,16 @@ def build_installer_exe(version: str, out_setup_exe: Path) -> None:
         "/optimize+",
         "/target:winexe",
         "/platform:anycpu",
-        f"/win32icon:{ROOT / 'app_icon_v3.ico'}",
+        f"/win32icon:{ROOT / 'assets' / 'spectrastudy_icon.ico'}",
         f"/out:{out_setup_exe}",
         "/r:System.dll",
         "/r:System.Windows.Forms.dll",
         "/r:System.Drawing.dll",
         "/r:System.Core.dll",
-        f"/resource:{payload_gz},ChromaPayload.gz",
-        f"/resource:{ROOT / 'app_icon_v3.ico'},ChromaIcon.ico",
-        f"/resource:{ROOT / 'app_logo.png'},ChromaLogo.png",
-        f"/resource:{VERSION_FILE},ChromaVersion.json",
+        f"/resource:{payload_gz},SpectraPayload.gz",
+        f"/resource:{ROOT / 'assets' / 'spectrastudy_icon.ico'},SpectraIcon.ico",
+        f"/resource:{ROOT / 'assets' / 'spectrastudy_logo.png'},SpectraLogo.png",
+        f"/resource:{VERSION_FILE},SpectraVersion.json",
         str(SETUP_CS),
     ]
     print(f"[3/4] Compiling Windows GUI Installer -> {out_setup_exe.name}...")
@@ -102,52 +102,65 @@ def build_installer_exe(version: str, out_setup_exe: Path) -> None:
 def build_portable_zip(version: str, out_zip: Path, ver_meta: dict) -> None:
     print(f"[4/4] Packaging Portable Share ZIP -> {out_zip.name}...")
     install_bat = """@echo off
-title Install Chroma NCERT Shortcut
-set "TARGET=%LOCALAPPDATA%\\ChromaNCERT"
+title Install SpectraStudy Shortcut
+set "TARGET=%LOCALAPPDATA%\\SpectraStudy"
 if not exist "%TARGET%" mkdir "%TARGET%"
-copy /Y "%~dp0Chroma NCERT.exe" "%TARGET%\\Chroma NCERT.exe" >nul
+copy /Y "%~dp0SpectraStudy.exe" "%TARGET%\\SpectraStudy.exe" >nul
 copy /Y "%~dp0version.json" "%TARGET%\\version.json" >nul
-powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\\Chroma NCERT.lnk'); $s.TargetPath = '%TARGET%\\Chroma NCERT.exe'; $s.WorkingDirectory = '%TARGET%'; $s.Save(); $sm = [Environment]::GetFolderPath('StartMenu') + '\\Programs\\Chroma NCERT.lnk'; $s2 = $w.CreateShortcut($sm); $s2.TargetPath = '%TARGET%\\Chroma NCERT.exe'; $s2.WorkingDirectory = '%TARGET%'; $s2.Save()"
-echo Installed Chroma NCERT to %TARGET% with Desktop & Start Menu shortcuts!
-start "" "%TARGET%\\Chroma NCERT.exe"
+powershell -NoProfile -Command "$w = New-Object -ComObject WScript.Shell; $s = $w.CreateShortcut([Environment]::GetFolderPath('Desktop') + '\\SpectraStudy.lnk'); $s.TargetPath = '%TARGET%\\SpectraStudy.exe'; $s.WorkingDirectory = '%TARGET%'; $s.Save(); $sm = [Environment]::GetFolderPath('StartMenu') + '\\Programs\\SpectraStudy.lnk'; $s2 = $w.CreateShortcut($sm); $s2.TargetPath = '%TARGET%\\SpectraStudy.exe'; $s2.WorkingDirectory = '%TARGET%'; $s2.Save()"
+echo Installed SpectraStudy to %TARGET% with Desktop & Start Menu shortcuts!
+start "" "%TARGET%\\SpectraStudy.exe"
 pause
 """
-    readme = f"""Chroma NCERT v{version}
+    readme = f"""SpectraStudy v{version}
 ======================
 
+AI Color-Coding PDF Reader for Focused Study
+
 Option A (Recommended): Double-click "Install Desktop Shortcut.bat"
-  - Installs Chroma NCERT to %LocalAppData%\\ChromaNCERT so automatic
+  - Installs SpectraStudy to %LocalAppData%\\SpectraStudy so automatic
     in-app updates work cleanly whenever a new version is published.
   - Creates Desktop and Start Menu shortcuts and launches the app.
 
-Option B (Run directly): Double-click "Chroma NCERT.exe"
+Option B (Run directly): Double-click "SpectraStudy.exe"
   - Runs immediately without installation.
 
 Updates:
-  - Chroma NCERT automatically checks: github.com/{ver_meta.get('github_repo', 'aarush230908-lgtm/chroma-ncert')}
-  - You can also click the version badge (v{version}) in the top-right bar
-    to check for updates or apply a shared update file manually.
+  - SpectraStudy checks: github.com/{ver_meta.get('github_repo', 'aarush230908-lgtm/chroma-ncert')}
+  - Click v{version} in the right inspector footer to check for updates.
 
-Your study books, highlights & API keys are saved safely in your user profile
-and are preserved across all updates.
+Important Notice (Gemini API & AI Accuracy):
+  - Independent study tool: NOT affiliated with or endorsed by any exam board or publisher.
+  - Single API key only: AI Auto-Highlight uses your own Gemini API key,
+    stored locally in %USERPROFILE%\\.spectrastudy_config.json (plaintext)
+    and never shared with the developer or GitHub. Follow Google's Gemini API
+    Terms of Service and age requirements (18+ or parental consent).
+  - AI can make mistakes: Highlights, PYQ badges, formula boxes,
+    flowcharts & mnemonics may be inaccurate or incomplete. Always verify
+    with your official textbook. Provided "AS IS" without warranty.
+  - Built with permissive open-source PDF libraries (pypdfium2, pypdf,
+    reportlab, Pillow) — zero AGPL dependencies.
+
+Your study books, highlights, theme settings & API key are saved safely in
+your user profile and are preserved across all updates.
 """
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=5) as zf:
-        zf.write(EXE_BUILT, arcname="Chroma NCERT/Chroma NCERT.exe")
-        zf.write(VERSION_FILE, arcname="Chroma NCERT/version.json")
-        zf.writestr("Chroma NCERT/Install Desktop Shortcut.bat", install_bat)
-        zf.writestr("Chroma NCERT/README.txt", readme)
+        zf.write(EXE_BUILT, arcname="SpectraStudy/SpectraStudy.exe")
+        zf.write(VERSION_FILE, arcname="SpectraStudy/version.json")
+        zf.writestr("SpectraStudy/Install Desktop Shortcut.bat", install_bat)
+        zf.writestr("SpectraStudy/README.txt", readme)
 
 
 def write_guide(release_dir: Path, ver: str, repo: str) -> None:
-    guide = f"""HOW TO SHARE & AUTO-UPDATE CHROMA NCERT (v{ver})
-==================================================
+    guide = f"""HOW TO SHARE & AUTO-UPDATE SPECTRASTUDY (v{ver})
+================================================
 
 1. SHARE THE APP WITH FRIENDS / STUDENTS:
    Send either of these files from:
      {release_dir}
 
-   - Chroma-NCERT-Setup-v{ver}.exe     (Best: 1-click Windows Installer with icon & Desktop shortcut)
-   - Chroma-NCERT-v{ver}-Portable.zip  (Alternative: Zipped bundle if WhatsApp/Gmail blocks .exe links)
+   - SpectraStudy-Setup-v{ver}.exe     (Best: 1-click Windows Installer with icon & Desktop shortcut)
+   - SpectraStudy-v{ver}-Portable.zip  (Alternative: Zipped bundle if WhatsApp/Gmail blocks .exe links)
 
 2. PUBLISH AN UPDATE WHENEVER YOU EDIT THE CODE:
    Step A: Double-click "Publish New Update.bat" in:
@@ -159,10 +172,10 @@ def write_guide(release_dir: Path, ver: str, repo: str) -> None:
              https://github.com/{repo}/releases/new
            - Tag version: v{ver}  (matching version.json, e.g. v1.0.1)
            - Attach ALL files from dist\\release\\ (especially:
-               * Chroma-NCERT-Win64.exe
+               * SpectraStudy-Win64.exe
                * update_manifest.json
-               * Chroma-NCERT-Setup-v{ver}.exe
-               * Chroma-NCERT-v{ver}-Portable.zip)
+               * SpectraStudy-Setup-v{ver}.exe
+               * SpectraStudy-v{ver}-Portable.zip)
            - Click "Publish release".
 
    Tip for automatic 1-click upload without opening the browser:
@@ -171,9 +184,9 @@ def write_guide(release_dir: Path, ver: str, repo: str) -> None:
      and run: python build_release.py --bump patch --publish
 
 3. WHAT HAPPENS ON OTHER PEOPLE'S COMPUTERS:
-   Next time they open Chroma NCERT, it checks GitHub Releases automatically,
-   glows neon-blue ("Update vX.Y.Z"), and installs & restarts with 1 click
-   while keeping all their highlighted NCERT books & API keys!
+   Next time they open SpectraStudy, it checks GitHub Releases automatically,
+   shows an update badge, and installs & restarts with 1 click
+   while keeping all their highlighted study books, themes & API key!
 """
     (release_dir / "SHARE_AND_UPDATE_GUIDE.txt").write_text(guide, encoding="utf-8")
 
@@ -209,7 +222,7 @@ def publish_to_github(repo: str, version: str, notes: str, files: list[Path], to
     headers = {
         "Authorization": f"Bearer {token.strip()}",
         "Accept": "application/vnd.github+json",
-        "User-Agent": "Chroma-NCERT-Release-Publisher/1.0",
+        "User-Agent": "SpectraStudy-Release-Publisher/1.0",
     }
     tag = f"v{version}"
     rel_data = None
@@ -224,8 +237,8 @@ def publish_to_github(repo: str, version: str, notes: str, files: list[Path], to
     if rel_data is None:
         rel_payload = json.dumps({
             "tag_name": tag,
-            "name": f"Chroma NCERT {tag}",
-            "body": notes or f"Chroma NCERT release {tag}",
+            "name": f"SpectraStudy {tag}",
+            "body": notes or f"SpectraStudy release {tag}",
             "draft": False,
             "prerelease": False,
         }).encode("utf-8")
@@ -263,7 +276,7 @@ def publish_to_github(repo: str, version: str, notes: str, files: list[Path], to
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build Chroma NCERT shareable download packages & auto-update manifest.")
+    parser = argparse.ArgumentParser(description="Build SpectraStudy shareable download packages & auto-update manifest.")
     parser.add_argument("--bump", choices=("none", "patch", "minor", "major"), default="none")
     parser.add_argument("--version", default="")
     parser.add_argument("--notes", default="")
@@ -274,11 +287,11 @@ def main() -> None:
     args = parser.parse_args()
 
     meta = {
-        "app_name": "Chroma NCERT",
+        "app_name": "SpectraStudy",
         "version": "1.0.0",
         "github_repo": "aarush230908-lgtm/chroma-ncert",
         "manifest_url": "",
-        "release_notes": "Initial shareable release of Chroma NCERT.",
+        "release_notes": "SpectraStudy release.",
     }
     if VERSION_FILE.exists():
         meta.update(json.loads(VERSION_FILE.read_text(encoding="utf-8")))
@@ -296,16 +309,16 @@ def main() -> None:
     ver = meta["version"]
     repo = meta["github_repo"]
     VERSION_FILE.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
-    print(f"=== Building Chroma NCERT v{ver} (Repo: {repo}) ===")
+    print(f"=== Building SpectraStudy v{ver} (Repo: {repo}) ===")
 
     stop_running_app()
     if not args.skip_pyinstaller or not EXE_BUILT.exists():
-        print("[1/4] Building Chroma NCERT.exe via PyInstaller...")
+        print("[1/4] Building SpectraStudy.exe via PyInstaller...")
         pi = subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", str(SPEC_FILE)], cwd=str(ROOT))
         if pi.returncode != 0:
             raise RuntimeError("PyInstaller build failed.")
     else:
-        print("[1/4] Reusing existing dist/Chroma NCERT.exe (--skip-pyinstaller).")
+        print("[1/4] Reusing existing dist/SpectraStudy.exe (--skip-pyinstaller).")
 
     if not EXE_BUILT.exists():
         raise FileNotFoundError(f"Expected built exe missing: {EXE_BUILT}")
@@ -316,19 +329,19 @@ def main() -> None:
         if old.is_file():
             old.unlink()
 
-    win64_exe = RELEASE_DIR / "Chroma-NCERT-Win64.exe"
+    win64_exe = RELEASE_DIR / "SpectraStudy-Win64.exe"
     shutil.copy2(EXE_BUILT, win64_exe)
     exe_sha = sha256_file(win64_exe)
     exe_size = win64_exe.stat().st_size
 
-    setup_exe = RELEASE_DIR / f"Chroma-NCERT-Setup-v{ver}.exe"
+    setup_exe = RELEASE_DIR / f"SpectraStudy-Setup-v{ver}.exe"
     build_installer_exe(ver, setup_exe)
 
-    portable_zip = RELEASE_DIR / f"Chroma-NCERT-v{ver}-Portable.zip"
+    portable_zip = RELEASE_DIR / f"SpectraStudy-v{ver}-Portable.zip"
     build_portable_zip(ver, portable_zip, meta)
 
     manifest = {
-        "app_name": "Chroma NCERT",
+        "app_name": "SpectraStudy",
         "version": ver,
         "released_at": datetime.date.today().isoformat(),
         "notes": meta.get("release_notes", ""),

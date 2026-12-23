@@ -1,6 +1,7 @@
 import base64
 import ctypes
 import hashlib
+import io
 import json
 import os
 import re
@@ -12,25 +13,111 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
-import pymupdf  # PyMuPDF
+import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 import webview
 from google import genai
 from google.genai import types
+from PIL import Image
 from pydantic import BaseModel, Field
+from pypdf import PdfReader, PdfWriter
+from pypdf.annotations import FreeText, Highlight, Rectangle
+from pypdf.generic import (
+    ArrayObject,
+    DictionaryObject,
+    FloatObject,
+    NameObject,
+    NumberObject,
+    RectangleObject,
+    TextStringObject,
+)
+from reportlab.lib.colors import Color as RLColor
+from reportlab.pdfgen import canvas as rl_canvas
 
-CONFIG_PATH = Path.home() / ".ncert_highlighter_config.json"
-LIBRARY_DIR = Path.home() / ".chroma_ncert_library"
-UPDATES_DIR = Path.home() / ".chroma_ncert_updates"
+CONFIG_PATH = Path.home() / ".spectrastudy_config.json"
+LEGACY_CONFIG_PATH = Path.home() / ".ncert_highlighter_config.json"
+LIBRARY_DIR = Path.home() / ".spectrastudy_library"
+LEGACY_LIBRARY_DIR = Path.home() / ".chroma_ncert_library"
+UPDATES_DIR = Path.home() / ".spectrastudy_updates"
 
 DEFAULT_APP_META = {
-    "app_name": "Chroma NCERT",
+    "app_name": "SpectraStudy",
     "version": "1.0.0",
     "github_repo": "aarush230908-lgtm/chroma-ncert",
     "manifest_url": "",
     "release_notes": "",
 }
+
+DEFAULT_THEME = {
+    "preset": "spring-green",
+    "customHex": "#16A34A",
+    "hue": 142,
+    "saturation": 76,
+    "chromeTint": "soft",
+    "deskSurface": "match",
+}
+
+THIRD_PARTY_LICENSES = [
+    {"name": "pypdfium2 / PDFium", "purpose": "PDF rendering, thumbnails, text extraction & search", "license": "Apache-2.0 / BSD-3-Clause"},
+    {"name": "pypdf", "purpose": "PDF reading, outlines, page edit & annotations", "license": "BSD-3-Clause"},
+    {"name": "reportlab", "purpose": "Vector note sheets & colour legend page", "license": "BSD-3-Clause"},
+    {"name": "Pillow", "purpose": "Image encoding & icon/cover processing", "license": "MIT-CMU / HPND"},
+    {"name": "pywebview", "purpose": "Native desktop WebView shell", "license": "BSD-3-Clause"},
+    {"name": "pydantic", "purpose": "Structured JSON validation", "license": "MIT"},
+    {"name": "google-genai", "purpose": "Official Gemini API client", "license": "Apache-2.0"},
+    {"name": "PyInstaller", "purpose": "Windows executable bundler", "license": "GPLv2 w/ bootloader exception"},
+]
+
+
+def _migrate_legacy_data_dirs() -> None:
+    """Copy legacy Chroma NCERT library/config once on first SpectraStudy launch."""
+    try:
+        if not LIBRARY_DIR.exists() and LEGACY_LIBRARY_DIR.exists():
+            shutil.copytree(LEGACY_LIBRARY_DIR, LIBRARY_DIR, dirs_exist_ok=True)
+    except Exception:
+        pass
+    try:
+        if not CONFIG_PATH.exists() and LEGACY_CONFIG_PATH.exists():
+            shutil.copy2(LEGACY_CONFIG_PATH, CONFIG_PATH)
+    except Exception:
+        pass
+
+
+def extract_pdf_outline(reader: PdfReader) -> list[dict]:
+    """Flatten embedded PDF bookmarks into [{title, page (1-based), level}]."""
+    items: list[dict] = []
+    try:
+        raw_outline = reader.outline
+    except Exception:
+        return items
+    if not raw_outline:
+        return items
+
+    def _walk(nodes, level: int = 0) -> None:
+        if len(items) >= 400:
+            return
+        for node in nodes:
+            if isinstance(node, list):
+                _walk(node, min(level + 1, 5))
+                continue
+            try:
+                title = str(getattr(node, "title", None) or node.get("/Title", "")).strip()
+                if not title:
+                    continue
+                page_idx = reader.get_destination_page_number(node)
+                if page_idx is None or page_idx < 0:
+                    continue
+                items.append({"title": title, "page": int(page_idx) + 1, "level": level})
+                if len(items) >= 400:
+                    return
+            except Exception:
+                continue
+
+    _walk(raw_outline, 0)
+    return items
 
 RED_INK = (0.85, 0.08, 0.18)
 PYQ_FILL = (1.00, 0.92, 0.94)
@@ -65,116 +152,403 @@ def default_book_look(filename: str, doc_id: str) -> dict:
     }
 
 
-def draw_template_page(
-    page: pymupdf.Page,
+@dataclass
+class PdfRect:
+    """Top-left origin PDF rectangle (matching UI and saved library coordinates)."""
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+
+    @property
+    def width(self) -> float:
+        return max(0.0, self.x1 - self.x0)
+
+    @property
+    def height(self) -> float:
+        return max(0.0, self.y1 - self.y0)
+
+    @property
+    def is_empty(self) -> bool:
+        return self.x1 <= self.x0 or self.y1 <= self.y0
+
+    @property
+    def is_infinite(self) -> bool:
+        vals = (self.x0, self.y0, self.x1, self.y1)
+        return any(v != v or abs(v) > 1e9 for v in vals)
+
+    def intersects(self, other: "PdfRect") -> bool:
+        return not (
+            self.x1 <= other.x0
+            or other.x1 <= self.x0
+            or self.y1 <= other.y0
+            or other.y1 <= self.y0
+        )
+
+    def __or__(self, other: "PdfRect") -> "PdfRect":
+        return PdfRect(
+            min(self.x0, other.x0),
+            min(self.y0, other.y0),
+            max(self.x1, other.x1),
+            max(self.y1, other.y1),
+        )
+
+    def __add__(self, delta: tuple[float, float, float, float]) -> "PdfRect":
+        return PdfRect(
+            self.x0 + delta[0],
+            self.y0 + delta[1],
+            self.x1 + delta[2],
+            self.y1 + delta[3],
+        )
+
+
+def _rl_color(rgb: tuple[float, float, float], alpha: float = 1.0) -> RLColor:
+    return RLColor(float(rgb[0]), float(rgb[1]), float(rgb[2]), alpha=alpha)
+
+
+def _hex_no_hash(hex_str: str, fallback: str = "00d2ff") -> str:
+    h = str(hex_str or "").strip().lstrip("#").lower()
+    return h if re.fullmatch(r"[0-9a-f]{6}", h) else fallback
+
+
+def _pdfium_page_words(page, pw: float, ph: float) -> list[tuple[float, float, float, float, str, int, int]]:
+    """Extract top-left word boxes (x0, y0, x1, y1, text, block_no, line_no) via PDFium."""
+    tp = page.get_textpage()
+    try:
+        full_text = tp.get_text_range() or ""
+        n_chars = min(len(full_text), tp.count_chars())
+        raw_words: list[tuple[float, float, float, float, str]] = []
+        cur_chars: list[str] = []
+        wx0 = wy0 = float("inf")
+        wx1 = wy1 = float("-inf")
+
+        def _flush() -> None:
+            nonlocal cur_chars, wx0, wy0, wx1, wy1
+            if cur_chars and wx1 > wx0 and wy1 > wy0:
+                raw_words.append((wx0, wy0, wx1, wy1, "".join(cur_chars)))
+            cur_chars = []
+            wx0 = wy0 = float("inf")
+            wx1 = wy1 = float("-inf")
+
+        for i in range(n_chars):
+            ch = full_text[i]
+            if ch.isspace():
+                _flush()
+                continue
+            try:
+                l, b, r, t = tp.get_charbox(i, loose=True)
+            except Exception:
+                continue
+            tx0, ty0, tx1, ty1 = float(l), float(ph - t), float(r), float(ph - b)
+            if tx1 < tx0:
+                tx0, tx1 = tx1, tx0
+            if ty1 < ty0:
+                ty0, ty1 = ty1, ty0
+            if tx1 <= tx0 and ty1 <= ty0:
+                continue
+            cur_chars.append(ch)
+            if tx0 < wx0:
+                wx0 = tx0
+            if ty0 < wy0:
+                wy0 = ty0
+            if tx1 > wx1:
+                wx1 = tx1
+            if ty1 > wy1:
+                wy1 = ty1
+        _flush()
+    finally:
+        tp.close()
+
+    if not raw_words:
+        return []
+
+    # Group words into reading lines (by vertical midpoint) and blocks
+    raw_words.sort(key=lambda w: (round(((w[1] + w[3]) * 0.5) / 6.0), w[0]))
+    out: list[tuple[float, float, float, float, str, int, int]] = []
+    line_no = 0
+    block_no = 0
+    prev_mid = (raw_words[0][1] + raw_words[0][3]) * 0.5
+    prev_h = max(6.0, raw_words[0][3] - raw_words[0][1])
+    for x0, y0, x1, y1, txt in raw_words:
+        mid = (y0 + y1) * 0.5
+        h = max(6.0, y1 - y0)
+        dy = abs(mid - prev_mid)
+        if dy > max(prev_h, h) * 0.65:
+            line_no += 1
+            if dy > max(prev_h, h) * 2.2:
+                block_no += 1
+            prev_mid = mid
+            prev_h = h
+        out.append((x0, y0, x1, y1, txt, block_no, line_no))
+    return out
+
+
+def _pdfium_page_text(page) -> str:
+    tp = page.get_textpage()
+    try:
+        raw = tp.get_text_range() or ""
+    finally:
+        tp.close()
+    raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+    raw = re.sub(r"-\n(?=[a-z])", "", raw)
+    return raw.strip()
+
+
+def _pdfium_page_blocks(page, pw: float, ph: float) -> list[tuple[float, float, float, float, str]]:
+    words = _pdfium_page_words(page, pw, ph)
+    if not words:
+        return []
+    blocks: dict[int, list[tuple[float, float, float, float, str]]] = {}
+    for x0, y0, x1, y1, txt, blk, _ln in words:
+        blocks.setdefault(blk, []).append((x0, y0, x1, y1, txt))
+    out: list[tuple[float, float, float, float, str]] = []
+    for items in blocks.values():
+        bx0 = min(w[0] for w in items)
+        by0 = min(w[1] for w in items)
+        bx1 = max(w[2] for w in items)
+        by1 = max(w[3] for w in items)
+        text = " ".join(w[4] for w in items)
+        out.append((bx0, by0, bx1, by1, text))
+    return out
+
+
+def render_template_page_bytes(
+    pw: float,
+    ph: float,
     page_type: str = "lined",
     paper_tint: str = "white",
     title: str = "",
-) -> None:
-    """Draw a vector study page template (blank, lined, grid, dotted, cornell, formula)."""
-    pw, ph = float(page.rect.width), float(page.rect.height)
+) -> bytes:
+    """Create a 1-page vector study template PDF using ReportLab (BSD-3-Clause)."""
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(pw, ph))
+
+    def ly(y_top: float) -> float:
+        return ph - y_top
+
     tints = {
         "white": (1.0, 1.0, 1.0),
         "cream": (1.0, 0.98, 0.92),
         "blue": (0.95, 0.98, 1.0),
     }
     bg_col = tints.get(paper_tint, (1.0, 1.0, 1.0))
-    page.draw_rect(pymupdf.Rect(0, 0, pw, ph), color=None, fill=bg_col)
+    c.setFillColor(_rl_color(bg_col))
+    c.rect(0, 0, pw, ph, stroke=0, fill=1)
 
-    line_col = (0.83, 0.87, 0.93)
-    major_col = (0.71, 0.77, 0.86)
-    margin_col = (0.90, 0.56, 0.62)
-    ink_col = (0.16, 0.22, 0.34)
+    line_col = _rl_color((0.83, 0.87, 0.93))
+    major_col = _rl_color((0.71, 0.77, 0.86))
+    margin_col = _rl_color((0.90, 0.56, 0.62))
+    ink_col = _rl_color((0.16, 0.22, 0.34))
     clean_title = sanitize_ascii_pdf_text((title or "").strip())
 
     if clean_title and page_type not in ("cornell", "formula"):
-        page.insert_text((36, 38), clean_title, fontsize=12.5, fontname="hebo", color=ink_col)
+        c.setFillColor(ink_col)
+        c.setFont("Helvetica-Bold", 12.5)
+        c.drawString(36, ly(38), clean_title)
 
     if page_type == "blank":
         if clean_title:
-            page.draw_line((32, 48), (pw - 32, 48), color=major_col, width=0.8)
-        return
-
-    if page_type == "lined":
-        page.draw_line((58, 24), (58, ph - 24), color=margin_col, width=0.9)
+            c.setStrokeColor(major_col)
+            c.setLineWidth(0.8)
+            c.line(32, ly(48), pw - 32, ly(48))
+    elif page_type == "lined":
+        c.setStrokeColor(margin_col)
+        c.setLineWidth(0.9)
+        c.line(58, ly(24), 58, ly(ph - 24))
         if clean_title:
-            page.draw_line((28, 52), (pw - 28, 52), color=major_col, width=0.9)
+            c.setStrokeColor(major_col)
+            c.setLineWidth(0.9)
+            c.line(28, ly(52), pw - 28, ly(52))
+        c.setStrokeColor(line_col)
+        c.setLineWidth(0.65)
         y = 74.0
         while y < ph - 32.0:
-            page.draw_line((28, y), (pw - 28, y), color=line_col, width=0.65)
+            c.line(28, ly(y), pw - 28, ly(y))
             y += 22.0
-        return
-
-    if page_type == "grid":
+    elif page_type == "grid":
         step = 16.0
         x0, x1 = 24.0, pw - 24.0
         y0, y1 = 52.0 if clean_title else 24.0, ph - 24.0
-        shape = page.new_shape()
         col_i = 0
         x = x0
         while x <= x1 + 0.1:
-            shape.draw_line((x, y0), (x, y1))
-            shape.finish(color=major_col if col_i % 5 == 0 else line_col, width=0.65 if col_i % 5 == 0 else 0.4)
+            c.setStrokeColor(major_col if col_i % 5 == 0 else line_col)
+            c.setLineWidth(0.65 if col_i % 5 == 0 else 0.4)
+            c.line(x, ly(y0), x, ly(y1))
             col_i += 1
             x += step
         row_i = 0
         y = y0
         while y <= y1 + 0.1:
-            shape.draw_line((x0, y), (x1, y))
-            shape.finish(color=major_col if row_i % 5 == 0 else line_col, width=0.65 if row_i % 5 == 0 else 0.4)
+            c.setStrokeColor(major_col if row_i % 5 == 0 else line_col)
+            c.setLineWidth(0.65 if row_i % 5 == 0 else 0.4)
+            c.line(x0, ly(y), x1, ly(y))
             row_i += 1
             y += step
-        shape.commit()
-        return
-
-    if page_type == "dotted":
-        shape = page.new_shape()
-        y0 = 56.0 if clean_title else 30.0
-        y = y0
+    elif page_type == "dotted":
+        c.setFillColor(_rl_color((0.68, 0.74, 0.84)))
+        y = 56.0 if clean_title else 30.0
         while y <= ph - 28.0:
             x = 30.0
             while x <= pw - 28.0:
-                shape.draw_circle((x, y), 0.7)
+                c.circle(x, ly(y), 0.7, stroke=0, fill=1)
                 x += 18.0
             y += 18.0
-        shape.finish(color=None, fill=(0.68, 0.74, 0.84))
-        shape.commit()
-        return
-
-    if page_type == "cornell":
+    elif page_type == "cornell":
         hdr_y = 60.0
         cue_x = round(pw * 0.30, 1)
         sum_y = ph - 126.0
-        page.insert_text((32, 38), clean_title or "CORNELL REVISION NOTES", fontsize=12.5, fontname="hebo", color=ink_col)
-        page.draw_line((26, hdr_y), (pw - 26, hdr_y), color=major_col, width=1.1)
-        page.draw_line((cue_x, hdr_y), (cue_x, sum_y), color=major_col, width=1.0)
-        page.draw_line((26, sum_y), (pw - 26, sum_y), color=major_col, width=1.1)
-        page.insert_text((32, hdr_y + 16), "CUES / KEYWORDS", fontsize=8.0, fontname="hebo", color=(0.45, 0.52, 0.65))
-        page.insert_text((cue_x + 12, hdr_y + 16), "DETAILED NOTES", fontsize=8.0, fontname="hebo", color=(0.45, 0.52, 0.65))
-        page.insert_text((32, sum_y + 16), "SUMMARY / TAKEAWAYS", fontsize=8.0, fontname="hebo", color=(0.45, 0.52, 0.65))
+        c.setFillColor(ink_col)
+        c.setFont("Helvetica-Bold", 12.5)
+        c.drawString(32, ly(38), clean_title or "CORNELL REVISION NOTES")
+        c.setStrokeColor(major_col)
+        c.setLineWidth(1.1)
+        c.line(26, ly(hdr_y), pw - 26, ly(hdr_y))
+        c.line(cue_x, ly(hdr_y), cue_x, ly(sum_y))
+        c.line(26, ly(sum_y), pw - 26, ly(sum_y))
+        c.setFillColor(_rl_color((0.45, 0.52, 0.65)))
+        c.setFont("Helvetica-Bold", 8.0)
+        c.drawString(32, ly(hdr_y + 16), "CUES / KEYWORDS")
+        c.drawString(cue_x + 12, ly(hdr_y + 16), "DETAILED NOTES")
+        c.drawString(32, ly(sum_y + 16), "SUMMARY / TAKEAWAYS")
+        c.setStrokeColor(line_col)
+        c.setLineWidth(0.55)
         y = hdr_y + 34.0
         while y < sum_y - 12.0:
-            page.draw_line((cue_x + 10, y), (pw - 28, y), color=line_col, width=0.55)
+            c.line(cue_x + 10, ly(y), pw - 28, ly(y))
             y += 22.0
         sy = sum_y + 34.0
         while sy < ph - 24.0:
-            page.draw_line((30, sy), (pw - 28, sy), color=line_col, width=0.55)
+            c.line(30, ly(sy), pw - 28, ly(sy))
             sy += 22.0
-        return
-
-    if page_type == "formula":
+    elif page_type == "formula":
         hdr_y = 64.0
         mid_x = round(pw * 0.44, 1)
-        page.draw_rect(pymupdf.Rect(26, 24, pw - 26, hdr_y), color=major_col, fill=(0.93, 0.96, 1.0), width=0.8)
-        page.insert_text((36, 48), clean_title or "FORMULAS, EQUATIONS & KEY CONSTANTS", fontsize=11.5, fontname="hebo", color=ink_col)
-        page.insert_text((34, hdr_y + 18), "Formula / Reaction", fontsize=8.5, fontname="hebo", color=(0.35, 0.42, 0.56))
-        page.insert_text((mid_x + 12, hdr_y + 18), "Variables, Units & Exam Notes", fontsize=8.5, fontname="hebo", color=(0.35, 0.42, 0.56))
-        page.draw_line((26, hdr_y + 26), (pw - 26, hdr_y + 26), color=major_col, width=0.9)
-        page.draw_line((mid_x, hdr_y), (mid_x, ph - 28), color=major_col, width=0.85)
+        c.setStrokeColor(major_col)
+        c.setFillColor(_rl_color((0.93, 0.96, 1.0)))
+        c.setLineWidth(0.8)
+        c.rect(26, ly(hdr_y), (pw - 26) - 26, hdr_y - 24, stroke=1, fill=1)
+        c.setFillColor(ink_col)
+        c.setFont("Helvetica-Bold", 11.5)
+        c.drawString(36, ly(48), clean_title or "FORMULAS, EQUATIONS & KEY CONSTANTS")
+        c.setFillColor(_rl_color((0.35, 0.42, 0.56)))
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(34, ly(hdr_y + 18), "Formula / Reaction")
+        c.drawString(mid_x + 12, ly(hdr_y + 18), "Variables, Units & Exam Notes")
+        c.setStrokeColor(major_col)
+        c.setLineWidth(0.9)
+        c.line(26, ly(hdr_y + 26), pw - 26, ly(hdr_y + 26))
+        c.setLineWidth(0.85)
+        c.line(mid_x, ly(hdr_y), mid_x, ly(ph - 28))
+        c.setStrokeColor(line_col)
+        c.setLineWidth(0.65)
         y = hdr_y + 26.0 + 44.0
         while y < ph - 28.0:
-            page.draw_line((26, y), (pw - 26, y), color=line_col, width=0.65)
+            c.line(26, ly(y), pw - 26, ly(y))
             y += 44.0
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def render_legend_page_bytes(payload: dict) -> bytes:
+    """Create the Colour Code & Topic Legend front page via ReportLab (BSD-3-Clause)."""
+    pw, ph = 595.0, 842.0
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(pw, ph))
+
+    def ly(y_top: float) -> float:
+        return ph - y_top
+
+    c.setFillColor(_rl_color((0.04, 0.06, 0.12)))
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(48, ly(56), "SpectraStudy - Colour Code & Topic Legend")
+    y = 100
+    topic_map = payload.get("topicMap") or []
+    if topic_map:
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica-Bold", 12)
+        c.drawString(48, ly(y), "Topics Covered:")
+        y += 18
+        for t_entry in topic_map[:12]:
+            c.setStrokeColor(_rl_color((0.3, 0.3, 0.3)))
+            c.setFillColor(_rl_color(hex_to_rgb01(t_entry["hex"])))
+            c.setLineWidth(0.6)
+            c.rect(48, ly(y + 5), 28, 14, stroke=1, fill=1)
+            c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+            c.setFont("Helvetica", 9.8)
+            c.drawString(86, ly(y + 2), sanitize_ascii_pdf_text(f"{t_entry['topic']} ({t_entry['id']})"))
+            y += 20
+        y += 10
+
+    c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(48, ly(y), "Colour Palette:")
+    y += 18
+    pal_start_y = y
+    col_x = 48
+    max_pal_y = y
+    for sw in (payload.get("swatches") or []):
+        if y > 710:
+            if col_x < 280:
+                col_x = 305
+                y = pal_start_y
+            else:
+                break
+        c.setStrokeColor(_rl_color((0.3, 0.3, 0.3)))
+        c.setFillColor(_rl_color(hex_to_rgb01(sw["hex"])))
+        c.setLineWidth(0.6)
+        c.rect(col_x, ly(y + 5), 28, 14, stroke=1, fill=1)
+        lbl_txt = f"{sw['id'].capitalize()}: {sanitize_ascii_pdf_text(sw['label'])}"
+        if len(lbl_txt) > 36 and col_x >= 280:
+            lbl_txt = lbl_txt[:33] + "..."
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica", 8.8 if col_x >= 280 else 9.2)
+        c.drawString(col_x + 38, ly(y + 2), lbl_txt)
+        y += 18
+        if y > max_pal_y:
+            max_pal_y = y
+    y = max_pal_y + 12
+
+    if payload.get("enable_pyq", True):
+        c.setStrokeColor(_rl_color(RED_INK))
+        c.setFillColor(_rl_color(PYQ_FILL))
+        c.setLineWidth(0.6)
+        c.rect(48, ly(y + 5), 60, 16, stroke=1, fill=1)
+        c.setFillColor(_rl_color(RED_INK))
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(55, ly(y + 1), "NEET 2024")
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica", 10)
+        c.drawString(120, ly(y + 1), "Left-margin red badge: Line previously tested in NEET PYQs")
+        y += 26
+    if payload.get("enable_formulas", True):
+        c.setStrokeColor(_rl_color(RED_INK))
+        c.setLineWidth(1.2)
+        c.rect(48, ly(y + 5), 60, 16, stroke=1, fill=0)
+        c.setFillColor(_rl_color((0.2, 0.2, 0.2)))
+        c.setFont("Helvetica-Bold", 8)
+        c.drawString(56, ly(y + 1), "S = CA^Z")
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica", 10)
+        c.drawString(120, ly(y + 1), "Red box: Must-memorise formula (red tick marks variable defs)")
+        y += 26
+    if payload.get("enable_flowcharts", True):
+        c.setStrokeColor(_rl_color(FLOWCHART_TEXT))
+        c.setFillColor(_rl_color(FLOWCHART_FILL))
+        c.setLineWidth(0.6)
+        c.rect(48, ly(y + 5), 60, 16, stroke=1, fill=1)
+        c.setFillColor(_rl_color(FLOWCHART_TEXT))
+        c.setFont("Helvetica", 7.5)
+        c.drawString(53, ly(y + 1), "A -> B -> C")
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica", 10)
+        c.drawString(120, ly(y + 1), "Blank-side card: Arrow flowchart or diagram mnemonic")
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
 
 
 def enable_high_dpi_awareness() -> None:
@@ -195,6 +569,27 @@ def enable_high_dpi_awareness() -> None:
         ctypes.windll.user32.SetProcessDPIAware()
     except Exception:
         pass
+
+
+def get_screen_work_area() -> tuple[int, int, int, int]:
+    """Return usable primary screen area (x, y, width, height) excluding the Windows taskbar."""
+    if sys.platform == "win32":
+        try:
+            class _RECT(ctypes.Structure):
+                _fields_ = [
+                    ("left", ctypes.c_long),
+                    ("top", ctypes.c_long),
+                    ("right", ctypes.c_long),
+                    ("bottom", ctypes.c_long),
+                ]
+            rect = _RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(48, 0, ctypes.byref(rect), 0):
+                w = max(960, int(rect.right - rect.left))
+                h = max(620, int(rect.bottom - rect.top))
+                return (int(rect.left), int(rect.top), w, h)
+        except Exception:
+            pass
+    return (0, 0, 1280, 720)
 
 
 def resource_path(filename: str) -> Path:
@@ -234,7 +629,7 @@ def _fetch_json_url(url: str, timeout: int = 12) -> dict:
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "Chroma-NCERT-Updater/1.0",
+            "User-Agent": "SpectraStudy-Updater/1.0",
             "Accept": "application/vnd.github+json, application/json",
         },
     )
@@ -421,7 +816,7 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
 def stage_update_binary(src_path: Path, staging_dir: Path, expected_sha256: str = "") -> Path:
     """Validate an update .exe or .zip package and stage an atomic replacement executable."""
     staging_dir.mkdir(parents=True, exist_ok=True)
-    staged_exe = staging_dir / "ChromaNCERT.staged.exe"
+    staged_exe = staging_dir / "SpectraStudy.staged.exe"
     if staged_exe.exists():
         staged_exe.unlink()
 
@@ -439,7 +834,7 @@ def stage_update_binary(src_path: Path, staging_dir: Path, expected_sha256: str 
             if not candidates:
                 raise ValueError("ZIP update package does not contain an application .exe.")
             chosen = next(
-                (c for c in candidates if "chroma" in Path(c.filename).name.lower()),
+                (c for c in candidates if "spectra" in Path(c.filename).name.lower() or "chroma" in Path(c.filename).name.lower()),
                 candidates[0],
             )
             with zf.open(chosen, "r") as src_f, staged_exe.open("wb") as out_f:
@@ -458,7 +853,7 @@ def stage_update_binary(src_path: Path, staging_dir: Path, expected_sha256: str 
         shutil.copy2(src_path, staged_exe)
 
     if not staged_exe.exists() or staged_exe.stat().st_size < 1_000_000:
-        raise ValueError("Update file is invalid or incomplete (expected Chroma NCERT executable).")
+        raise ValueError("Update file is invalid or incomplete (expected SpectraStudy executable).")
     with staged_exe.open("rb") as f:
         if f.read(2) != b"MZ":
             raise ValueError("Update file is not a valid Windows executable.")
@@ -753,109 +1148,113 @@ def _token_key(token: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", normalize_text(token).lower())
 
 
-def _search_by_word_sequence(page: pymupdf.Page, phrase: str) -> list[pymupdf.Rect]:
+def _search_by_word_sequence(page, phrase: str) -> list[PdfRect]:
     target_tokens = [_token_key(w) for w in normalize_text(phrase).split() if _token_key(w)]
     if len(target_tokens) < 2:
         return []
 
-    raw_words = page.get_text("words")
+    pw, ph = page.get_size()
+    raw_words = _pdfium_page_words(page, float(pw), float(ph))
     page_tokens = []
     for w in raw_words:
         key = _token_key(w[4])
         if key:
-            page_tokens.append((key, pymupdf.Rect(w[0], w[1], w[2], w[3]), w[5], w[6]))
+            page_tokens.append((key, PdfRect(w[0], w[1], w[2], w[3]), w[5], w[6]))
 
     n = len(target_tokens)
     for idx in range(len(page_tokens) - n + 1):
         if all(page_tokens[idx + j][0] == target_tokens[j] for j in range(n)):
             matched = page_tokens[idx : idx + n]
-            line_rects: dict[tuple[int, int], pymupdf.Rect] = {}
+            line_rects: dict[tuple[int, int], PdfRect] = {}
             for _, rect, block_no, line_no in matched:
                 k = (block_no, line_no)
                 if k in line_rects:
                     line_rects[k] |= rect
                 else:
-                    line_rects[k] = pymupdf.Rect(rect)
+                    line_rects[k] = PdfRect(rect.x0, rect.y0, rect.x1, rect.y1)
             return list(line_rects.values())
     return []
 
 
-def search_phrase_rects(page: pymupdf.Page, phrase: str) -> list[pymupdf.Rect]:
+def search_phrase_rects(page, phrase: str) -> list[PdfRect]:
     if not phrase:
         return []
-    flags = getattr(pymupdf, "TEXT_DEHYPHENATE", 0)
+    pw, ph = page.get_size()
+    ph_f = float(ph)
     candidates = [
         phrase,
         normalize_text(phrase),
         normalize_text(phrase).strip(".,;:()[]{}\"'"),
     ]
-    for cand in candidates:
-        if len(cand) < 4:
-            continue
-        quads = page.search_for(cand, quads=True, flags=flags)
-        if quads:
-            return [q.rect if hasattr(q, "rect") else pymupdf.Rect(q) for q in quads]
+    tp = page.get_textpage()
+    try:
+        for cand in candidates:
+            if len(cand) < 4:
+                continue
+            searcher = tp.search(cand, match_case=False)
+            hit = searcher.get_next()
+            if hit is not None:
+                c_idx, count = hit
+                n_rects = tp.count_rects(c_idx, count)
+                rects = []
+                for ri in range(n_rects):
+                    l, b, r, t = tp.get_rect(ri)
+                    rects.append(PdfRect(float(l), ph_f - float(t), float(r), ph_f - float(b)))
+                if rects:
+                    return rects
+    except Exception:
+        pass
+    finally:
+        tp.close()
     return _search_by_word_sequence(page, phrase)
 
 
-def union_rects(rects: list[pymupdf.Rect]) -> pymupdf.Rect:
-    combined = pymupdf.Rect(rects[0])
+def union_rects(rects: list[PdfRect]) -> PdfRect:
+    combined = PdfRect(rects[0].x0, rects[0].y0, rects[0].x1, rects[0].y1)
     for r in rects[1:]:
         combined |= r
     return combined
 
 
-def get_page_text_bounds(page: pymupdf.Page) -> tuple[float, float]:
-    page_w = page.rect.width
+def get_page_text_bounds(page) -> tuple[float, float]:
+    page_w, page_h = page.get_size()
     x0_vals, x1_vals = [], []
-    for block in page.get_text("blocks"):
-        bx0, by0, bx1, by1, text, *_ = block
+    for bx0, _by0, bx1, _by1, text in _pdfium_page_blocks(page, float(page_w), float(page_h)):
         if len(text.strip()) < 15 or (bx1 - bx0) < 20:
             continue
         x0_vals.append(bx0)
         x1_vals.append(bx1)
     min_x0 = min(x0_vals) if x0_vals else 72.0
-    max_x1 = max(x1_vals) if x1_vals else page_w - 72.0
+    max_x1 = max(x1_vals) if x1_vals else float(page_w) - 72.0
     return min_x0, max_x1
 
 
-def collect_page_obstacles(page: pymupdf.Page) -> list[pymupdf.Rect]:
-    """Collect text blocks, real images, and non-watermark diagrams for blank-side placement."""
-    page_w = page.rect.width
-    page_h = page.rect.height
-    obstacles: list[pymupdf.Rect] = []
+def collect_page_obstacles(page) -> list[PdfRect]:
+    """Collect text blocks, images, and non-watermark diagrams for blank-side placement."""
+    pw, ph = page.get_size()
+    page_w, page_h = float(pw), float(ph)
+    obstacles: list[PdfRect] = []
 
-    for block in page.get_text("blocks"):
-        bx0, by0, bx1, by1, text, *_ = block
+    for bx0, by0, bx1, by1, text in _pdfium_page_blocks(page, page_w, page_h):
         clean = text.strip()
         if len(clean) < 2 or "not to be republished" in clean.lower():
             continue
-        obstacles.append(pymupdf.Rect(bx0, by0, bx1, by1))
-
-    for img in page.get_images(full=True):
-        try:
-            bbox = page.get_image_bbox(img)
-        except Exception:
-            continue
-        if bbox.is_empty or bbox.is_infinite:
-            continue
-        if bbox.width > 0.82 * page_w or bbox.height > 0.82 * page_h or bbox.y1 < 72.0:
-            continue
-        obstacles.append(bbox)
+        obstacles.append(PdfRect(bx0, by0, bx1, by1))
 
     try:
-        for d in page.get_drawings():
-            r = d.get("rect")
-            if not r or r.is_empty:
+        for obj in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_PATH]):
+            try:
+                l, b, r, t = obj.get_bounds()
+                bbox = PdfRect(float(l), page_h - float(t), float(r), page_h - float(b))
+            except Exception:
                 continue
-            if r.width > 0.72 * page_w or r.height > 0.60 * page_h:
+            if bbox.is_empty or bbox.is_infinite:
                 continue
-            if r.y0 < 72.0 or r.y1 > page_h - 28.0:
+            if bbox.width > 0.78 * page_w or bbox.height > 0.78 * page_h:
                 continue
-            col = d.get("color") or d.get("fill")
-            if col and len(col) >= 3 and min(col[:3]) > 0.78:
+            if bbox.y1 < 72.0 or bbox.y0 > page_h - 28.0:
                 continue
-            obstacles.append(r)
+            obstacles.append(bbox)
     except Exception:
         pass
 
@@ -863,9 +1262,9 @@ def collect_page_obstacles(page: pymupdf.Page) -> list[pymupdf.Rect]:
 
 
 def _rect_has_clearance(
-    candidate: pymupdf.Rect,
-    obstacles: list[pymupdf.Rect],
-    occupied_rects: list[pymupdf.Rect],
+    candidate: PdfRect,
+    obstacles: list[PdfRect],
+    occupied_rects: list[PdfRect],
     pad: float = 4.0,
 ) -> bool:
     expanded = candidate + (-pad, -pad, pad, pad)
@@ -908,7 +1307,7 @@ def wrap_pyq_tag(tag_text: str, max_chars: int = 10) -> tuple[str, int]:
 
 
 def _column_left_x_for_y(
-    first_rect: pymupdf.Rect, obstacles: list[pymupdf.Rect], fallback_min_x0: float
+    first_rect: PdfRect, obstacles: list[PdfRect], fallback_min_x0: float
 ) -> float:
     row_x0s = [
         obs.x0
@@ -930,14 +1329,15 @@ def _column_left_x_for_y(
 
 
 def compute_pyq_rect(
-    page: pymupdf.Page,
+    page,
     pyq_tag: str,
-    first_rect: pymupdf.Rect,
+    first_rect: PdfRect,
     min_text_x0: float,
-    obstacles: list[pymupdf.Rect],
-    occupied_rects: list[pymupdf.Rect],
-) -> tuple[pymupdf.Rect | None, str, float]:
-    page_h = page.rect.height
+    obstacles: list[PdfRect],
+    occupied_rects: list[PdfRect],
+) -> tuple[PdfRect | None, str, float]:
+    _page_w, page_h = page.get_size()
+    page_h = float(page_h)
     col_x0 = _column_left_x_for_y(first_rect, obstacles, min_text_x0)
     if col_x0 >= 48.0:
         tag_x1 = col_x0 - 4.0
@@ -958,7 +1358,7 @@ def compute_pyq_rect(
         y = y_start + step * (tag_h + 2.0)
         if y + tag_h > page_h - 16.0:
             break
-        cand = pymupdf.Rect(tag_x0, y, tag_x1, y + tag_h)
+        cand = PdfRect(tag_x0, y, tag_x1, y + tag_h)
         if not any(cand.intersects(occ) for occ in occupied_rects):
             occupied_rects.append(cand)
             return cand, wrapped_tag, fontsize
@@ -966,16 +1366,16 @@ def compute_pyq_rect(
 
 
 def compute_margin_note_slot(
-    page: pymupdf.Page,
+    page,
     preferred_y: float,
     note: MarginNote,
     min_text_x0: float,
     max_text_x1: float,
-    obstacles: list[pymupdf.Rect],
-    occupied_rects: list[pymupdf.Rect],
-) -> tuple[pymupdf.Rect | None, str]:
-    page_w = page.rect.width
-    page_h = page.rect.height
+    obstacles: list[PdfRect],
+    occupied_rects: list[PdfRect],
+) -> tuple[PdfRect | None, str]:
+    pw, ph = page.get_size()
+    page_w, page_h = float(pw), float(ph)
 
     title = sanitize_ascii_pdf_text(note.title.strip())
     body_lines = [sanitize_ascii_pdf_text(ln.strip()) for ln in note.lines[:4] if ln.strip()]
@@ -1006,7 +1406,7 @@ def compute_margin_note_slot(
             if y < min_y or y > max_y:
                 continue
             for x0, x1 in ordered:
-                cand = pymupdf.Rect(x0, y, x1, y + card_height)
+                cand = PdfRect(x0, y, x1, y + card_height)
                 if _rect_has_clearance(cand, obstacles, occupied_rects, pad=4.0):
                     occupied_rects.append(cand)
                     return cand, card_text
@@ -1019,8 +1419,9 @@ def compute_margin_note_slot(
 class HighlightAppAPI:
     def __init__(self):
         self._window: webview.Window | None = None
-        self._is_maximized = False
-        self._doc: pymupdf.Document | None = None
+        self._is_maximized = True
+        self._is_fullscreen = False
+        self._doc: pdfium.PdfDocument | None = None
         self._pdf_path: str = ""
         self._pdf_bytes: bytes = b""
         self._doc_id: str = ""
@@ -1070,7 +1471,64 @@ class HighlightAppAPI:
         except Exception:
             pass
 
-    # Window controls
+    # Window controls (pixel-aligned to monitor working area on frameless Windows)
+    def _apply_winforms_rect(self, use_full_monitor: bool = False, centered_restore: bool = False) -> None:
+        win = self._window
+        if win is None:
+            return
+        wx, wy, ww, wh = get_screen_work_area()
+        form = getattr(win, "native", None)
+        if form is not None and sys.platform == "win32":
+            try:
+                import clr  # type: ignore
+                clr.AddReference("System.Windows.Forms")
+                clr.AddReference("System.Drawing")
+                from System import Action  # type: ignore
+                from System.Drawing import Rectangle  # type: ignore
+                from System.Windows.Forms import FormWindowState, Screen  # type: ignore
+
+                def _do() -> None:
+                    scr = Screen.FromControl(form)
+                    work = scr.WorkingArea
+                    full = scr.Bounds
+                    form.MaximizedBounds = work
+                    form.WindowState = FormWindowState.Normal
+                    if centered_restore:
+                        rw = max(960, int(round(work.Width * 0.84)))
+                        rh = max(620, int(round(work.Height * 0.84)))
+                        rx = int(work.Left + (work.Width - rw) // 2)
+                        ry = int(work.Top + (work.Height - rh) // 2)
+                        form.Bounds = Rectangle(rx, ry, rw, rh)
+                    elif use_full_monitor:
+                        form.Bounds = Rectangle(full.Left, full.Top, full.Width, full.Height)
+                    else:
+                        form.Bounds = Rectangle(work.Left, work.Top, work.Width, work.Height)
+
+                if form.InvokeRequired:
+                    form.Invoke(Action(_do))
+                else:
+                    _do()
+                return
+            except Exception:
+                pass
+        try:
+            if centered_restore:
+                rw = max(960, int(round(ww * 0.84)))
+                rh = max(620, int(round(wh * 0.84)))
+                win.move(int(wx + (ww - rw) // 2), int(wy + (wh - rh) // 2))
+                win.resize(rw, rh)
+            else:
+                win.move(wx, wy)
+                win.resize(ww, wh)
+        except Exception:
+            pass
+
+    def _on_window_shown(self) -> None:
+        self._is_maximized = True
+        self._is_fullscreen = False
+        self._apply_winforms_rect(use_full_monitor=False, centered_restore=False)
+        self._eval("if (typeof onWindowStateChanged === 'function') onWindowStateChanged(true, false);")
+
     def minimize_window(self) -> None:
         if self._window is not None:
             self._window.minimize()
@@ -1078,12 +1536,30 @@ class HighlightAppAPI:
     def toggle_maximize_window(self) -> None:
         if self._window is None:
             return
-        if self._is_maximized:
-            self._window.restore()
-            self._is_maximized = False
-        else:
-            self._window.maximize()
+        if self._is_fullscreen:
+            self._is_fullscreen = False
             self._is_maximized = True
+            self._apply_winforms_rect(use_full_monitor=False, centered_restore=False)
+        elif self._is_maximized:
+            self._is_maximized = False
+            self._apply_winforms_rect(centered_restore=True)
+        else:
+            self._is_maximized = True
+            self._apply_winforms_rect(use_full_monitor=False, centered_restore=False)
+        self._eval(f"if (typeof onWindowStateChanged === 'function') onWindowStateChanged({json.dumps(self._is_maximized)}, {json.dumps(self._is_fullscreen)});")
+
+    def toggle_fullscreen_window(self) -> dict:
+        if self._window is None:
+            return {"isFullscreen": False, "isMaximized": self._is_maximized}
+        self._is_fullscreen = not self._is_fullscreen
+        if self._is_fullscreen:
+            self._is_maximized = True
+            self._apply_winforms_rect(use_full_monitor=True, centered_restore=False)
+        else:
+            self._is_maximized = True
+            self._apply_winforms_rect(use_full_monitor=False, centered_restore=False)
+        self._eval(f"if (typeof onWindowStateChanged === 'function') onWindowStateChanged({json.dumps(self._is_maximized)}, {json.dumps(self._is_fullscreen)});")
+        return {"isFullscreen": self._is_fullscreen, "isMaximized": self._is_maximized}
 
     def close_window(self) -> None:
         self._closing = True
@@ -1107,13 +1583,10 @@ class HighlightAppAPI:
             except Exception:
                 pass
 
-    # Config persistence (supports multiple stored API keys + 14 colours + topic coding mode)
+    # Config persistence (single local API key + 14 colours + topic coding mode)
     def _load_config(self) -> dict:
         cfg = {
             "api_key": os.environ.get("GEMINI_API_KEY", ""),
-            "api_keys": [],
-            "active_key_id": "",
-            "auto_rotate_keys": True,
             "model_name": "gemini-3.5-flash-lite",
             "subject": "Auto (NCERT)",
             "color_mode": "hybrid",
@@ -1124,6 +1597,8 @@ class HighlightAppAPI:
             "opt_cross_page_ctx": True,
             "opacity": 0.38,
             "swatches": None,
+            "hidden_categories": [],
+            "theme": dict(DEFAULT_THEME),
             "update_repo": self._version_info.get("github_repo", DEFAULT_APP_META["github_repo"]),
             "update_url": self._version_info.get("manifest_url", ""),
             "auto_check_updates": True,
@@ -1139,36 +1614,38 @@ class HighlightAppAPI:
                     "opt_flowcharts",
                     "opt_legend_page",
                     "opt_cross_page_ctx",
-                    "auto_rotate_keys",
-                    "active_key_id",
                     "update_repo",
                     "update_url",
                     "auto_check_updates",
                 ):
                     if k in saved:
                         cfg[k] = saved[k]
-                if isinstance(saved.get("api_keys"), list):
-                    cfg["api_keys"] = [
-                        k for k in saved["api_keys"]
-                        if isinstance(k, dict) and str(k.get("key", "")).strip()
-                    ]
-                legacy_key = str(saved.get("api_key", "")).strip()
-                if legacy_key and not any(k["key"] == legacy_key for k in cfg["api_keys"]):
-                    cfg["api_keys"].insert(0, {"id": "k_1", "label": "Key 1", "key": legacy_key})
-                if cfg["api_keys"]:
-                    if not any(k["id"] == cfg["active_key_id"] for k in cfg["api_keys"]):
-                        cfg["active_key_id"] = cfg["api_keys"][0]["id"]
-                    active_obj = next(k for k in cfg["api_keys"] if k["id"] == cfg["active_key_id"])
-                    cfg["api_key"] = active_obj["key"]
-                elif cfg["api_key"]:
-                    cfg["api_keys"] = [{"id": "k_env", "label": "Env Key", "key": cfg["api_key"]}]
-                    cfg["active_key_id"] = "k_env"
+                single_key = str(saved.get("api_key", "")).strip()
+                if not single_key and isinstance(saved.get("api_keys"), list) and saved["api_keys"]:
+                    # Migrate legacy multi-key config down to a single key
+                    active_id = str(saved.get("active_key_id", ""))
+                    match = next(
+                        (k for k in saved["api_keys"] if isinstance(k, dict) and str(k.get("id", "")) == active_id and str(k.get("key", "")).strip()),
+                        None,
+                    )
+                    if match is None:
+                        match = next((k for k in saved["api_keys"] if isinstance(k, dict) and str(k.get("key", "")).strip()), None)
+                    if match:
+                        single_key = str(match["key"]).strip()
+                if single_key:
+                    cfg["api_key"] = single_key
                 if saved.get("model_name") and saved["model_name"] not in ("gemini-2.5-flash", "gemini-2.0-flash"):
                     cfg["model_name"] = saved["model_name"]
                 if isinstance(saved.get("opacity"), (int, float)):
                     cfg["opacity"] = float(saved["opacity"])
                 if isinstance(saved.get("swatches"), list) and len(saved["swatches"]) >= 1:
                     cfg["swatches"] = saved["swatches"]
+                if isinstance(saved.get("hidden_categories"), list):
+                    cfg["hidden_categories"] = [str(x) for x in saved["hidden_categories"]]
+                if isinstance(saved.get("theme"), dict):
+                    merged_theme = dict(DEFAULT_THEME)
+                    merged_theme.update({k: v for k, v in saved["theme"].items() if k in DEFAULT_THEME and v is not None})
+                    cfg["theme"] = merged_theme
             except Exception:
                 pass
         return cfg
@@ -1180,6 +1657,9 @@ class HighlightAppAPI:
                 data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
             except Exception:
                 data = {}
+        # Drop legacy multi-key fields so only 1 key is ever stored locally
+        for legacy in ("api_keys", "active_key_id", "auto_rotate_keys"):
+            data.pop(legacy, None)
         data.update(updates)
         try:
             CONFIG_PATH.write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -1187,32 +1667,25 @@ class HighlightAppAPI:
             pass
 
     def save_ui_prefs(self, prefs: dict) -> None:
-        self._write_config({
-            "opacity": prefs.get("opacity", 0.38),
-            "swatches": prefs.get("swatches"),
-        })
+        updates = {}
+        if "opacity" in prefs:
+            updates["opacity"] = prefs.get("opacity", 0.38)
+        if "swatches" in prefs and prefs.get("swatches") is not None:
+            updates["swatches"] = prefs.get("swatches")
+        if "hidden_categories" in prefs and isinstance(prefs.get("hidden_categories"), list):
+            updates["hidden_categories"] = [str(x) for x in prefs["hidden_categories"]]
+        if "theme" in prefs and isinstance(prefs.get("theme"), dict):
+            merged_theme = dict(DEFAULT_THEME)
+            merged_theme.update({k: v for k, v in prefs["theme"].items() if k in DEFAULT_THEME and v is not None})
+            updates["theme"] = merged_theme
+        if updates:
+            self._write_config(updates)
 
     def save_ai_settings(self, opts: dict) -> dict:
-        api_keys = [
-            {"id": str(k["id"]), "label": str(k.get("label", "Key")), "key": str(k["key"]).strip()}
-            for k in (opts.get("api_keys") or [])
-            if isinstance(k, dict) and str(k.get("key", "")).strip()
-        ]
-        active_id = str(opts.get("active_key_id", ""))
-        active_key = ""
-        if api_keys:
-            match = next((k for k in api_keys if k["id"] == active_id), api_keys[0])
-            active_id = match["id"]
-            active_key = match["key"]
-        else:
-            active_key = str(opts.get("api_key", "")).strip()
-
+        active_key = str(opts.get("api_key", "")).strip()
         model_name = str(opts.get("model_name", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
         self._write_config({
             "api_key": active_key,
-            "api_keys": api_keys,
-            "active_key_id": active_id,
-            "auto_rotate_keys": bool(opts.get("auto_rotate_keys", True)),
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
             "color_mode": str(opts.get("color_mode", "hybrid")),
@@ -1222,22 +1695,38 @@ class HighlightAppAPI:
             "opt_legend_page": bool(opts.get("add_legend", True)),
             "opt_cross_page_ctx": bool(opts.get("cross_page_ctx", True)),
         })
-        return {"ok": True, "has_key": bool(active_key), "count": len(api_keys)}
+        return {"ok": True, "has_key": bool(active_key)}
 
     def get_initial_state(self) -> dict:
         logo_uri = ""
-        logo_file = resource_path("app_logo.png")
+        icon_uri = ""
+        logo_file = resource_path("assets/spectrastudy_logo.png")
+        if not logo_file.exists():
+            logo_file = resource_path("app_logo.png")
         if logo_file.exists():
             b64 = base64.b64encode(logo_file.read_bytes()).decode("ascii")
             logo_uri = f"data:image/png;base64,{b64}"
+        icon_file = resource_path("assets/spectrastudy_icon.png")
+        if icon_file.exists():
+            b64i = base64.b64encode(icon_file.read_bytes()).decode("ascii")
+            icon_uri = f"data:image/png;base64,{b64i}"
+        else:
+            icon_uri = logo_uri
         cfg = self._load_config()
         return {
+            "iconDataUri": icon_uri,
             "logoDataUri": logo_uri,
             "config": cfg,
             "savedLibrary": self.list_saved_pdfs(),
             "appVersion": self._version_info.get("version", "1.0.0"),
+            "appName": "SpectraStudy",
+            "licenses": THIRD_PARTY_LICENSES,
+            "configPath": str(CONFIG_PATH),
+            "libraryDir": str(LIBRARY_DIR),
             "isFrozen": bool(getattr(sys, "frozen", False)),
             "exePath": str(Path(sys.executable).resolve()) if getattr(sys, "frozen", False) else "",
+            "isMaximized": self._is_maximized,
+            "isFullscreen": self._is_fullscreen,
         }
 
     # App Auto-Updater Methods
@@ -1272,17 +1761,17 @@ class HighlightAppAPI:
 
         if not getattr(sys, "frozen", False):
             return {
-                "error": "Self-install applies to the packaged Chroma NCERT.exe. Use 'Build Release.bat' when running directly from Python source.",
+                "error": "Self-install applies to the packaged SpectraStudy.exe. Run build_release.py when running directly from Python source.",
             }
 
         target_exe = Path(sys.executable).resolve()
-        test_write = target_exe.parent / ".chroma_write_test"
+        test_write = target_exe.parent / ".spectrastudy_write_test"
         try:
             test_write.write_text("ok", encoding="utf-8")
             test_write.unlink()
         except Exception:
             return {
-                "error": f"No write permission in {target_exe.parent}. Move Chroma NCERT.exe to Desktop or reinstall via Setup.",
+                "error": f"No write permission in {target_exe.parent}. Move SpectraStudy.exe to Desktop or reinstall via Setup.",
             }
 
         self._update_stop_event.clear()
@@ -1301,7 +1790,7 @@ class HighlightAppAPI:
         try:
             UPDATES_DIR.mkdir(parents=True, exist_ok=True)
             is_zip = ".zip" in dl_url.lower().split("?")[0]
-            raw_dl = UPDATES_DIR / ("ChromaNCERT.download.zip" if is_zip else "ChromaNCERT.download.exe")
+            raw_dl = UPDATES_DIR / ("SpectraStudy.download.zip" if is_zip else "SpectraStudy.download.exe")
             if raw_dl.exists():
                 raw_dl.unlink()
 
@@ -1311,7 +1800,7 @@ class HighlightAppAPI:
                 shutil.copy2(src_local, raw_dl)
                 self._eval(f"onUpdateProgress(90, {json.dumps('Verifying local update file...')})")
             else:
-                req = urllib.request.Request(dl_url, headers={"User-Agent": "Chroma-NCERT-Updater/1.0"})
+                req = urllib.request.Request(dl_url, headers={"User-Agent": "SpectraStudy-Updater/1.0"})
                 with urllib.request.urlopen(req, timeout=60) as resp:
                     total = int(resp.headers.get("Content-Length") or 0)
                     done = 0
@@ -1353,11 +1842,11 @@ class HighlightAppAPI:
         if self._window is None:
             return {}
         if not getattr(sys, "frozen", False):
-            return {"error": "File self-update works inside the packaged Chroma NCERT.exe."}
+            return {"error": "File self-update works inside the packaged SpectraStudy.exe."}
         result = self._window.create_file_dialog(
             webview.FileDialog.OPEN,
             allow_multiple=False,
-            file_types=("Chroma NCERT Update (*.exe;*.zip)",),
+            file_types=("SpectraStudy Update (*.exe;*.zip)",),
         )
         if not result:
             return {}
@@ -1392,7 +1881,7 @@ class HighlightAppAPI:
             creationflags=creation_flags,
             close_fds=True,
         )
-        self._eval(f"onUpdateProgress(100, {json.dumps('Restarting into updated Chroma NCERT...')})")
+        self._eval(f"onUpdateProgress(100, {json.dumps('Restarting into updated SpectraStudy...')})")
         threading.Timer(0.25, self.close_window).start()
 
     # In-App Saved PDFs Library & Auto-Save Helpers
@@ -1484,13 +1973,11 @@ class HighlightAppAPI:
         if not img_path or not os.path.exists(img_path):
             return {}
         try:
-            tmp_doc = pymupdf.open()
-            p = tmp_doc.new_page(width=320, height=440)
-            p.insert_image(p.rect, filename=img_path, keep_proportion=False)
-            pix = p.get_pixmap(dpi=96)
-            img_bytes = pix.tobytes("jpeg", jpg_quality=82)
-            tmp_doc.close()
-            b64 = base64.b64encode(img_bytes).decode("ascii")
+            with Image.open(img_path) as im:
+                im_rgb = im.convert("RGB").resize((320, 440), Image.Resampling.LANCZOS)
+                buf = io.BytesIO()
+                im_rgb.save(buf, format="JPEG", quality=82, optimize=True)
+            b64 = base64.b64encode(buf.getvalue()).decode("ascii")
             return {"dataUri": f"data:image/jpeg;base64,{b64}"}
         except Exception as exc:
             return {"error": f"Could not load image: {exc}"}
@@ -1712,7 +2199,7 @@ class HighlightAppAPI:
                     self._doc.close()
                 except Exception:
                     pass
-            doc = pymupdf.open(stream=raw_bytes, filetype="pdf")
+            doc = pdfium.PdfDocument(raw_bytes)
             self._doc = doc
             self._pdf_path = eff_path
             self._pdf_bytes = raw_bytes
@@ -1725,43 +2212,58 @@ class HighlightAppAPI:
             existing_annots: dict[str, dict] = {}
             hl_counter = 1
 
+            reader = PdfReader(io.BytesIO(raw_bytes))
+            outline = extract_pdf_outline(reader)
             for idx in range(len(doc)):
-                page = doc[idx]
-                pw, ph = float(page.rect.width), float(page.rect.height)
+                p_size = doc.get_page_size(idx)
+                pw, ph = float(p_size[0]), float(p_size[1])
                 page_sizes.append({"w": pw, "h": ph})
 
-                if not saved_meta:
+                if not saved_meta and idx < len(reader.pages):
                     page_hls = []
-                    for annot in page.annots() or []:
-                        if annot.type[0] == 8:
-                            stroke = annot.colors.get("stroke") or (1.0, 0.92, 0.2)
-                            hex_col = rgb01_to_hex(stroke)
-                            verts = annot.vertices or []
-                            rects = []
-                            for k in range(0, len(verts) - 3, 4):
-                                xs = [verts[k + m][0] for m in range(4)]
-                                ys = [verts[k + m][1] for m in range(4)]
-                                rects.append([
-                                    round(min(xs) / pw, 5),
-                                    round(min(ys) / ph, 5),
-                                    round(max(xs) / pw, 5),
-                                    round(max(ys) / ph, 5),
-                                ])
-                            if not rects:
-                                r = annot.rect
-                                rects.append([
-                                    round(r.x0 / pw, 5),
-                                    round(r.y0 / ph, 5),
-                                    round(r.x1 / pw, 5),
-                                    round(r.y1 / ph, 5),
-                                ])
-                            page_hls.append({
-                                "id": f"imp_{hl_counter}",
-                                "colorHex": hex_col,
-                                "colorId": "custom",
-                                "rects": rects,
-                            })
-                            hl_counter += 1
+                    annots_ref = reader.pages[idx].get("/Annots")
+                    if annots_ref:
+                        for annot_obj in annots_ref.get_object():
+                            try:
+                                annot = annot_obj.get_object()
+                                if annot.get("/Subtype") != "/Highlight":
+                                    continue
+                                col_arr = annot.get("/C")
+                                stroke = [float(x) for x in col_arr] if col_arr and len(col_arr) >= 3 else (1.0, 0.92, 0.2)
+                                hex_col = rgb01_to_hex(stroke)
+                                qp = annot.get("/QuadPoints")
+                                rects = []
+                                if qp:
+                                    qvals = [float(x) for x in qp]
+                                    for k in range(0, len(qvals) - 7, 8):
+                                        xs = [qvals[k + m] for m in (0, 2, 4, 6)]
+                                        ys_pdf = [qvals[k + m] for m in (1, 3, 5, 7)]
+                                        y0_top = ph - max(ys_pdf)
+                                        y1_top = ph - min(ys_pdf)
+                                        rects.append([
+                                            round(min(xs) / pw, 5),
+                                            round(y0_top / ph, 5),
+                                            round(max(xs) / pw, 5),
+                                            round(y1_top / ph, 5),
+                                        ])
+                                if not rects and annot.get("/Rect"):
+                                    rv = [float(x) for x in annot.get("/Rect")]
+                                    rects.append([
+                                        round(min(rv[0], rv[2]) / pw, 5),
+                                        round((ph - max(rv[1], rv[3])) / ph, 5),
+                                        round(max(rv[0], rv[2]) / pw, 5),
+                                        round((ph - min(rv[1], rv[3])) / ph, 5),
+                                    ])
+                                if rects:
+                                    page_hls.append({
+                                        "id": f"imp_{hl_counter}",
+                                        "colorHex": hex_col,
+                                        "colorId": "custom",
+                                        "rects": rects,
+                                    })
+                                    hl_counter += 1
+                            except Exception:
+                                continue
                     if page_hls:
                         existing_highlights[str(idx)] = page_hls
 
@@ -1795,32 +2297,108 @@ class HighlightAppAPI:
                 "restored_page": restored_page,
                 "topic_map": restored_topic_map,
                 "book_look": book_look,
+                "outline": outline,
             }
+
+    def search_text(self, query: str, max_hits: int = 250) -> dict:
+        """Search current PDF using PDFium and return normalized top-left rects per hit."""
+        q = str(query or "").strip()
+        if len(q) < 1:
+            return {"query": q, "hits": [], "truncated": False}
+        hits: list[dict] = []
+        truncated = False
+        with self._doc_lock:
+            if self._doc is None:
+                return {"query": q, "hits": [], "truncated": False}
+            total = len(self._doc)
+            for idx in range(total):
+                if len(hits) >= max_hits:
+                    truncated = True
+                    break
+                page = self._doc.get_page(idx)
+                try:
+                    pw, ph = float(page.get_size()[0]), float(page.get_size()[1])
+                    if pw <= 0 or ph <= 0:
+                        continue
+                    tp = page.get_textpage()
+                    try:
+                        searcher = tp.search(q, match_case=False)
+                        while len(hits) < max_hits:
+                            found = searcher.get_next()
+                            if found is None:
+                                break
+                            c_idx, count = found
+                            n_rects = tp.count_rects(c_idx, count)
+                            rects = []
+                            for ri in range(n_rects):
+                                l, b, r, t = tp.get_rect(ri)
+                                rects.append([
+                                    round(max(0.0, min(1.0, float(l) / pw)), 5),
+                                    round(max(0.0, min(1.0, (ph - float(t)) / ph)), 5),
+                                    round(max(0.0, min(1.0, float(r) / pw)), 5),
+                                    round(max(0.0, min(1.0, (ph - float(b)) / ph)), 5),
+                                ])
+                            if rects:
+                                hits.append({"page": idx, "rects": rects})
+                        if len(hits) >= max_hits:
+                            truncated = True
+                    finally:
+                        tp.close()
+                except Exception:
+                    continue
+                finally:
+                    page.close()
+        return {"query": q, "hits": hits, "truncated": truncated}
 
     def insert_pdf_page(self, opts: dict) -> dict:
         with self._doc_lock:
-            if self._doc is None:
+            if self._doc is None or not self._pdf_bytes:
                 return {"error": "Open a PDF first."}
-            total = len(self._doc)
+            reader = PdfReader(io.BytesIO(self._pdf_bytes))
+            total = len(reader.pages)
             try:
                 index = int(opts.get("index", total))
             except Exception:
                 index = total
             index = max(0, min(total, index))
             ref_idx = max(0, min(total - 1, index if index < total else total - 1))
-            pw, ph = (float(self._doc[ref_idx].rect.width), float(self._doc[ref_idx].rect.height)) if total > 0 else (595.0, 842.0)
+            if total > 0:
+                p_size = self._doc.get_page_size(ref_idx)
+                pw, ph = float(p_size[0]), float(p_size[1])
+            else:
+                pw, ph = 595.0, 842.0
 
-            page = self._doc.new_page(pno=index, width=pw, height=ph)
-            draw_template_page(
-                page,
+            tmpl_bytes = render_template_page_bytes(
+                pw,
+                ph,
                 page_type=str(opts.get("page_type", "lined")),
                 paper_tint=str(opts.get("paper_tint", "white")),
                 title=str(opts.get("title", "")),
             )
-            self._pdf_bytes = self._doc.tobytes(garbage=0)
+            tmpl_reader = PdfReader(io.BytesIO(tmpl_bytes))
+            writer = PdfWriter()
+            for i in range(total):
+                if i == index:
+                    writer.add_page(tmpl_reader.pages[0])
+                writer.add_page(reader.pages[i])
+            if index >= total:
+                writer.add_page(tmpl_reader.pages[0])
+
+            out_buf = io.BytesIO()
+            writer.write(out_buf)
+            new_bytes = out_buf.getvalue()
+            try:
+                self._doc.close()
+            except Exception:
+                pass
+            self._doc = pdfium.PdfDocument(new_bytes)
+            self._pdf_bytes = new_bytes
             self._has_custom_pages = True
             self._pdf_dirty = True
-            page_sizes = [{"w": float(p.rect.width), "h": float(p.rect.height)} for p in self._doc]
+            page_sizes = [
+                {"w": float(self._doc.get_page_size(i)[0]), "h": float(self._doc.get_page_size(i)[1])}
+                for i in range(len(self._doc))
+            ]
             return {
                 "ok": True,
                 "inserted_at": index,
@@ -1830,19 +2408,34 @@ class HighlightAppAPI:
 
     def delete_pdf_page(self, index: int) -> dict:
         with self._doc_lock:
-            if self._doc is None:
+            if self._doc is None or not self._pdf_bytes:
                 return {"error": "Open a PDF first."}
-            total = len(self._doc)
+            reader = PdfReader(io.BytesIO(self._pdf_bytes))
+            total = len(reader.pages)
             if total <= 1:
                 return {"error": "Cannot remove the only remaining page in the PDF."}
             idx = int(index)
             if idx < 0 or idx >= total:
                 return {"error": "Page index out of range."}
-            self._doc.delete_page(idx)
-            self._pdf_bytes = self._doc.tobytes(garbage=0)
+            writer = PdfWriter()
+            for i in range(total):
+                if i != idx:
+                    writer.add_page(reader.pages[i])
+            out_buf = io.BytesIO()
+            writer.write(out_buf)
+            new_bytes = out_buf.getvalue()
+            try:
+                self._doc.close()
+            except Exception:
+                pass
+            self._doc = pdfium.PdfDocument(new_bytes)
+            self._pdf_bytes = new_bytes
             self._has_custom_pages = True
             self._pdf_dirty = True
-            page_sizes = [{"w": float(p.rect.width), "h": float(p.rect.height)} for p in self._doc]
+            page_sizes = [
+                {"w": float(self._doc.get_page_size(i)[0]), "h": float(self._doc.get_page_size(i)[1])}
+                for i in range(len(self._doc))
+            ]
             return {
                 "ok": True,
                 "deleted_at": idx,
@@ -1855,20 +2448,27 @@ class HighlightAppAPI:
             if self._doc is None or page_idx < 0 or page_idx >= len(self._doc):
                 return {}
             page = self._doc[page_idx]
-            pw, ph = float(page.rect.width), float(page.rect.height)
-            pix = page.get_pixmap(dpi=min(200, max(96, int(dpi))), annots=False)
-            words = [
-                [
-                    round(w[0] / pw, 4),
-                    round(w[1] / ph, 4),
-                    round(w[2] / pw, 4),
-                    round(w[3] / ph, 4),
-                    w[4][:28],
+            try:
+                pw, ph = float(page.get_width()), float(page.get_height())
+                scale = min(200, max(96, int(dpi))) / 72.0
+                bitmap = page.render(scale=scale, may_draw_forms=False)
+                pil_img = bitmap.to_pil()
+                words = [
+                    [
+                        round(w[0] / pw, 4),
+                        round(w[1] / ph, 4),
+                        round(w[2] / pw, 4),
+                        round(w[3] / ph, 4),
+                        w[4][:28],
+                    ]
+                    for w in _pdfium_page_words(page, pw, ph)
                 ]
-                for w in page.get_text("words")
-            ]
+            finally:
+                page.close()
 
-        b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         return {
             "imgSrc": f"data:image/png;base64,{b64}",
             "words": words,
@@ -1879,35 +2479,28 @@ class HighlightAppAPI:
             if self._doc is None or page_idx < 0 or page_idx >= len(self._doc):
                 return ""
             page = self._doc[page_idx]
-            scale = 140.0 / max(1.0, float(page.rect.width))
-            pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), annots=False)
+            try:
+                scale = 140.0 / max(1.0, float(page.get_width()))
+                bitmap = page.render(scale=scale, may_draw_forms=False)
+                pil_img = bitmap.to_pil()
+            finally:
+                page.close()
 
-        b64 = base64.b64encode(pix.tobytes("png")).decode("ascii")
+        buf = io.BytesIO()
+        pil_img.save(buf, format="PNG")
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         return f"data:image/png;base64,{b64}"
 
-    # Auto-Highlight Worker (with multi-API-key rotation on 429 quota limits)
+    # Auto-Highlight Worker (single local Gemini API key)
     def start_auto_highlight(self, opts: dict) -> dict:
         if self._worker and self._worker.is_alive():
             return {"error": "Auto-Highlight is already running."}
         if self._doc is None:
             return {"error": "Open an NCERT PDF first."}
 
-        api_keys = [
-            {"id": str(k["id"]), "label": str(k.get("label", "Key")), "key": str(k["key"]).strip()}
-            for k in (opts.get("api_keys") or [])
-            if isinstance(k, dict) and str(k.get("key", "")).strip()
-        ]
-        active_key_id = str(opts.get("active_key_id", ""))
-        fallback_key = str(opts.get("api_key", "")).strip()
-        if not api_keys and fallback_key:
-            api_keys = [{"id": "k_1", "label": "Key 1", "key": fallback_key}]
-            active_key_id = "k_1"
-        if not api_keys:
+        api_key = str(opts.get("api_key", "")).strip()
+        if not api_key:
             return {"error": "Gemini API key is required."}
-
-        # Order keys starting from the active key so rotation moves through backups cleanly
-        start_idx = next((i for i, k in enumerate(api_keys) if k["id"] == active_key_id), 0)
-        ordered_keys = api_keys[start_idx:] + api_keys[:start_idx]
 
         model_name = str(opts.get("model_name", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
         swatches = opts.get("swatches") or []
@@ -1926,8 +2519,7 @@ class HighlightAppAPI:
             return {"error": str(exc)}
 
         run_opts = {
-            "api_keys": ordered_keys,
-            "auto_rotate_keys": bool(opts.get("auto_rotate_keys", True)),
+            "api_key": api_key,
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
             "color_mode": str(opts.get("color_mode", "hybrid")),
@@ -1941,10 +2533,7 @@ class HighlightAppAPI:
             "run_token": run_token,
         }
         self._write_config({
-            "api_key": ordered_keys[0]["key"],
-            "api_keys": api_keys,
-            "active_key_id": ordered_keys[0]["id"],
-            "auto_rotate_keys": run_opts["auto_rotate_keys"],
+            "api_key": api_key,
             "model_name": model_name,
             "subject": run_opts["subject"],
             "color_mode": run_opts["color_mode"],
@@ -1990,7 +2579,6 @@ class HighlightAppAPI:
                 if "404" in err_s or "NOT_FOUND" in err_s:
                     raise RuntimeError(f"Model '{model_name}' not found (404).") from exc
                 if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s or "401" in err_s or "403" in err_s:
-                    # Surface immediately so key rotation can switch without waiting
                     if "per day" in err_s.lower() or "401" in err_s or "403" in err_s or attempt == 1:
                         raise
                 wait_s = 2 * (attempt + 1)
@@ -2004,9 +2592,7 @@ class HighlightAppAPI:
         run_doc_id = run_opts.get("run_doc_id", "")
         run_token = run_opts.get("run_token", -1)
         try:
-            key_list = run_opts["api_keys"]
-            key_idx = 0
-            client = genai.Client(api_key=key_list[key_idx]["key"])
+            client = genai.Client(api_key=run_opts["api_key"])
             swatches = run_opts["swatches"]
             color_mode = run_opts.get("color_mode", "hybrid")
             topic_color_map: dict[str, dict] = {}
@@ -2030,17 +2616,18 @@ class HighlightAppAPI:
                     enable_flowcharts=run_opts["enable_flowcharts"],
                 )
 
-                active_lbl = key_list[key_idx]["label"]
                 self._eval(
-                    f"onAiProgress({step_idx}, {total_target}, {json.dumps(f'Highlighting Page {idx + 1} ({step_idx + 1} of {total_target}) • {active_lbl}...')})"
+                    f"onAiProgress({step_idx}, {total_target}, {json.dumps(f'Highlighting Page {idx + 1} ({step_idx + 1} of {total_target})...')})"
                 )
 
                 with self._doc_lock:
                     if self._doc is None or self._run_token != run_token or self._doc_id != run_doc_id or idx >= len(self._doc):
                         break
                     page = self._doc[idx]
-                    dehyphen = getattr(pymupdf, "TEXT_DEHYPHENATE", 0)
-                    text = page.get_text("text", flags=dehyphen).strip()
+                    try:
+                        text = _pdfium_page_text(page)
+                    finally:
+                        page.close()
 
                 if len(text) < 40:
                     continue
@@ -2048,30 +2635,7 @@ class HighlightAppAPI:
                 ctx_hdr = f"Previous page topic: {rolling_context}\n\n" if (run_opts["cross_page_ctx"] and rolling_context) else ""
                 user_prompt = f"{ctx_hdr}Analyze and annotate NCERT Page {idx + 1}:\n\n{text}"
 
-                data = None
-                while True:
-                    try:
-                        data = self._call_gemini(client, run_opts["model_name"], sys_prompt, user_prompt)
-                        break
-                    except Exception as exc:
-                        err_s = str(exc)
-                        can_rotate = (
-                            run_opts["auto_rotate_keys"]
-                            and key_idx + 1 < len(key_list)
-                            and any(t in err_s for t in ("429", "RESOURCE_EXHAUSTED", "401", "403", "API_KEY"))
-                        )
-                        if can_rotate:
-                            key_idx += 1
-                            next_k = key_list[key_idx]
-                            client = genai.Client(api_key=next_k["key"])
-                            self._write_config({"api_key": next_k["key"], "active_key_id": next_k["id"]})
-                            next_lbl = next_k["label"]
-                            self._eval(f"onActiveKeyRotated({json.dumps(next_k['id'])}, {json.dumps(next_lbl)})")
-                            self._eval(
-                                f"onAiProgress({step_idx}, {total_target}, {json.dumps(f'Switched to {next_lbl} • Page {idx + 1}...')})"
-                            )
-                            continue
-                        raise
+                data = self._call_gemini(client, run_opts["model_name"], sys_prompt, user_prompt)
 
                 if self._stop_event.is_set() or data is None:
                     break
@@ -2083,101 +2647,103 @@ class HighlightAppAPI:
                     if self._doc is None or self._run_token != run_token or self._doc_id != run_doc_id or idx >= len(self._doc):
                         break
                     page = self._doc[idx]
-                    pw, ph = float(page.rect.width), float(page.rect.height)
-                    min_x0, max_x1 = get_page_text_bounds(page)
-                    obstacles = collect_page_obstacles(page)
-                    occupied_rects: list[pymupdf.Rect] = []
+                    try:
+                        pw, ph = float(page.get_width()), float(page.get_height())
+                        min_x0, max_x1 = get_page_text_bounds(page)
+                        obstacles = collect_page_obstacles(page)
+                        occupied_rects: list[PdfRect] = []
 
-                    highlights_out = []
-                    formulas_out = []
-                    checks_out = []
-                    pyqs_out = []
-                    flowcharts_out = []
+                        highlights_out = []
+                        formulas_out = []
+                        checks_out = []
+                        pyqs_out = []
+                        flowcharts_out = []
 
-                    for item in data.get("annotations", []):
-                        phrase = str(item.get("phrase", "")).strip()
-                        topic_name = str(item.get("topic", "")).strip()
-                        col_id = str(item.get("color", fallback_sw["id"])).lower()
-                        sw = swatch_map.get(col_id, fallback_sw)
+                        for item in data.get("annotations", []):
+                            phrase = str(item.get("phrase", "")).strip()
+                            topic_name = str(item.get("topic", "")).strip()
+                            col_id = str(item.get("color", fallback_sw["id"])).lower()
+                            sw = swatch_map.get(col_id, fallback_sw)
 
-                        # Enforce consistent topic-based colour when Topic mode is selected
-                        if color_mode == "topic" and topic_name:
-                            t_key = topic_name.lower()
-                            if t_key in topic_color_map:
-                                sw = topic_color_map[t_key]
-                            else:
-                                # Pick next unused swatch or Gemini's choice so topics stay visually distinct
-                                used_ids = {v["id"] for v in topic_color_map.values()}
-                                if sw["id"] in used_ids and len(used_ids) < len(swatches):
-                                    sw = next(s for s in swatches if s["id"] not in used_ids)
-                                topic_color_map[t_key] = {"id": sw["id"], "hex": sw["hex"], "topic": topic_name}
-                        elif topic_name and topic_name.lower() not in topic_color_map:
-                            topic_color_map[topic_name.lower()] = {"id": sw["id"], "hex": sw["hex"], "topic": topic_name}
+                            # Enforce consistent topic-based colour when Topic mode is selected
+                            if color_mode == "topic" and topic_name:
+                                t_key = topic_name.lower()
+                                if t_key in topic_color_map:
+                                    sw = topic_color_map[t_key]
+                                else:
+                                    used_ids = {v["id"] for v in topic_color_map.values()}
+                                    if sw["id"] in used_ids and len(used_ids) < len(swatches):
+                                        sw = next(s for s in swatches if s["id"] not in used_ids)
+                                    topic_color_map[t_key] = {"id": sw["id"], "hex": sw["hex"], "topic": topic_name}
+                            elif topic_name and topic_name.lower() not in topic_color_map:
+                                topic_color_map[topic_name.lower()] = {"id": sw["id"], "hex": sw["hex"], "topic": topic_name}
 
-                        pyq_tag = str(item.get("neet_pyq", "")).strip()
-                        is_formula = bool(item.get("is_formula", False))
-                        is_var = bool(item.get("is_variable_def", False))
+                            pyq_tag = str(item.get("neet_pyq", "")).strip()
+                            is_formula = bool(item.get("is_formula", False))
+                            is_var = bool(item.get("is_variable_def", False))
 
-                        rects = search_phrase_rects(page, phrase)
-                        if not rects:
-                            continue
-
-                        norm_rects = [
-                            [round(r.x0 / pw, 5), round(r.y0 / ph, 5), round(r.x1 / pw, 5), round(r.y1 / ph, 5)]
-                            for r in rects
-                        ]
-                        highlights_out.append({
-                            "colorHex": sw["hex"],
-                            "colorId": sw["id"],
-                            "topic": topic_name,
-                            "rects": norm_rects,
-                        })
-
-                        full_r = union_rects(rects)
-                        first_r = rects[0]
-                        if run_opts["enable_formulas"] and is_formula:
-                            fr = full_r + (-2.5, -2.0, 2.5, 2.0)
-                            formulas_out.append([
-                                round(fr.x0 / pw, 5), round(fr.y0 / ph, 5),
-                                round(fr.x1 / pw, 5), round(fr.y1 / ph, 5),
-                            ])
-                        if run_opts["enable_formulas"] and is_var:
-                            checks_out.append([round(first_r.x0 / pw, 5), round(first_r.y0 / ph, 5)])
-
-                        if run_opts["enable_pyq"] and pyq_tag:
-                            p_rect, wrapped_tag, fontsize = compute_pyq_rect(
-                                page, pyq_tag, first_r, min_x0, obstacles, occupied_rects
-                            )
-                            if p_rect is not None:
-                                pyqs_out.append({
-                                    "rect": [
-                                        round(p_rect.x0 / pw, 5), round(p_rect.y0 / ph, 5),
-                                        round(p_rect.x1 / pw, 5), round(p_rect.y1 / ph, 5),
-                                    ],
-                                    "text": wrapped_tag,
-                                    "fontsize": fontsize,
-                                })
-
-                    if run_opts["enable_flowcharts"]:
-                        for raw_note in data.get("margin_notes", [])[:2]:
-                            try:
-                                note = MarginNote(**raw_note)
-                            except Exception:
+                            rects = search_phrase_rects(page, phrase)
+                            if not rects:
                                 continue
-                            anchor_rects = search_phrase_rects(page, note.anchor_phrase)
-                            anchor_y = anchor_rects[0].y0 if anchor_rects else 90.0 + len(flowcharts_out) * 90.0
-                            slot, card_text = compute_margin_note_slot(
-                                page, anchor_y, note, min_x0, max_x1, obstacles, occupied_rects
-                            )
-                            if slot is not None:
-                                flowcharts_out.append({
-                                    "rect": [
-                                        round(slot.x0 / pw, 5), round(slot.y0 / ph, 5),
-                                        round(slot.x1 / pw, 5), round(slot.y1 / ph, 5),
-                                    ],
-                                    "text": card_text,
-                                    "noteType": note.note_type.lower(),
-                                })
+
+                            norm_rects = [
+                                [round(r.x0 / pw, 5), round(r.y0 / ph, 5), round(r.x1 / pw, 5), round(r.y1 / ph, 5)]
+                                for r in rects
+                            ]
+                            highlights_out.append({
+                                "colorHex": sw["hex"],
+                                "colorId": sw["id"],
+                                "topic": topic_name,
+                                "rects": norm_rects,
+                            })
+
+                            full_r = union_rects(rects)
+                            first_r = rects[0]
+                            if run_opts["enable_formulas"] and is_formula:
+                                fr = full_r + (-2.5, -2.0, 2.5, 2.0)
+                                formulas_out.append([
+                                    round(fr.x0 / pw, 5), round(fr.y0 / ph, 5),
+                                    round(fr.x1 / pw, 5), round(fr.y1 / ph, 5),
+                                ])
+                            if run_opts["enable_formulas"] and is_var:
+                                checks_out.append([round(first_r.x0 / pw, 5), round(first_r.y0 / ph, 5)])
+
+                            if run_opts["enable_pyq"] and pyq_tag:
+                                p_rect, wrapped_tag, fontsize = compute_pyq_rect(
+                                    page, pyq_tag, first_r, min_x0, obstacles, occupied_rects
+                                )
+                                if p_rect is not None:
+                                    pyqs_out.append({
+                                        "rect": [
+                                            round(p_rect.x0 / pw, 5), round(p_rect.y0 / ph, 5),
+                                            round(p_rect.x1 / pw, 5), round(p_rect.y1 / ph, 5),
+                                        ],
+                                        "text": wrapped_tag,
+                                        "fontsize": fontsize,
+                                    })
+
+                        if run_opts["enable_flowcharts"]:
+                            for raw_note in data.get("margin_notes", [])[:2]:
+                                try:
+                                    note = MarginNote(**raw_note)
+                                except Exception:
+                                    continue
+                                anchor_rects = search_phrase_rects(page, note.anchor_phrase)
+                                anchor_y = anchor_rects[0].y0 if anchor_rects else 90.0 + len(flowcharts_out) * 90.0
+                                slot, card_text = compute_margin_note_slot(
+                                    page, anchor_y, note, min_x0, max_x1, obstacles, occupied_rects
+                                )
+                                if slot is not None:
+                                    flowcharts_out.append({
+                                        "rect": [
+                                            round(slot.x0 / pw, 5), round(slot.y0 / ph, 5),
+                                            round(slot.x1 / pw, 5), round(slot.y1 / ph, 5),
+                                        ],
+                                        "text": card_text,
+                                        "noteType": note.note_type.lower(),
+                                    })
+                    finally:
+                        page.close()
 
                 payload = {
                     "highlights": highlights_out,
@@ -2202,7 +2768,7 @@ class HighlightAppAPI:
             if self._run_token == run_token and not self._closing:
                 self._eval(f"onAiFinished({json.dumps({'error': str(exc)})})")
 
-    # Save PDF with Native PyMuPDF Annotations
+    # Save PDF with Standard Open-Source PDF Annotations (pypdf + reportlab, BSD-3-Clause)
     def save_pdf_dialog(self, payload: dict) -> dict:
         if self._window is None or not self._pdf_path:
             return {"error": "No PDF loaded."}
@@ -2232,7 +2798,7 @@ class HighlightAppAPI:
         fast_mode: bool = False,
         require_meta_file: Path | None = None,
     ) -> dict:
-        opacity = float(payload.get("opacity", 0.38))
+        opacity = max(0.05, min(1.0, float(payload.get("opacity", 0.38))))
         highlights = payload.get("highlights") or {}
         annots = payload.get("annots") or {}
 
@@ -2243,78 +2809,130 @@ class HighlightAppAPI:
             with self._doc_lock:
                 raw_bytes = self._pdf_bytes
                 src_path = self._pdf_path
-        out_doc = pymupdf.open(stream=raw_bytes, filetype="pdf") if raw_bytes else pymupdf.open(src_path)
+        src_stream = io.BytesIO(raw_bytes) if raw_bytes else open(src_path, "rb")
         tmp_path = f"{out_path}.{threading.get_ident()}.tmp"
         try:
-            for idx in range(len(out_doc)):
-                page = out_doc[idx]
-                pw, ph = float(page.rect.width), float(page.rect.height)
+            reader = PdfReader(src_stream)
+            writer = PdfWriter()
+            offset = 0
+            if payload.get("add_legend"):
+                leg_bytes = render_legend_page_bytes(payload)
+                leg_reader = PdfReader(io.BytesIO(leg_bytes))
+                writer.add_page(leg_reader.pages[0])
+                offset = 1
 
-                # Clear prior Chroma NCERT annotations so edits/deletions persist cleanly
-                for a in list(page.annots() or []):
-                    if a.type[0] == 8 or (a.info or {}).get("subject") == "ChromaNCERT":
-                        page.delete_annot(a)
+            for idx, page in enumerate(reader.pages):
+                writer.add_page(page)
+                dst_idx = idx + offset
+                dst_page = writer.pages[dst_idx]
+                pw = float(dst_page.mediabox.width)
+                ph = float(dst_page.mediabox.height)
+
+                # Clear prior SpectraStudy / legacy ChromaNCERT annotations so edits/deletions persist cleanly
+                annots_ref = dst_page.get("/Annots")
+                if annots_ref:
+                    kept = ArrayObject()
+                    for a_ref in annots_ref.get_object():
+                        try:
+                            a_obj = a_ref.get_object()
+                            if a_obj.get("/Subtype") == "/Highlight" or str(a_obj.get("/Subj", "")) in ("SpectraStudy", "ChromaNCERT"):
+                                continue
+                        except Exception:
+                            pass
+                        kept.append(a_ref)
+                    dst_page[NameObject("/Annots")] = kept
 
                 for item in highlights.get(str(idx), []):
-                    rects = [
-                        pymupdf.Rect(r[0] * pw, r[1] * ph, r[2] * pw, r[3] * ph)
-                        for r in item.get("rects", [])
-                    ]
-                    if not rects:
+                    raw_rects = item.get("rects", [])
+                    if not raw_rects:
                         continue
-                    hl = page.add_highlight_annot(rects)
-                    hl.set_colors(stroke=hex_to_rgb01(item.get("colorHex", "#00D2FF")))
-                    hl.set_info(subject="ChromaNCERT")
-                    hl.update(opacity=opacity)
+                    xs_all, ys_all = [], []
+                    quad_pts = []
+                    for r in raw_rects:
+                        x0, x1 = r[0] * pw, r[2] * pw
+                        y_top_pdf, y_bot_pdf = ph - (r[1] * ph), ph - (r[3] * ph)
+                        xs_all.extend([x0, x1])
+                        ys_all.extend([y_bot_pdf, y_top_pdf])
+                        quad_pts.extend([x0, y_top_pdf, x1, y_top_pdf, x0, y_bot_pdf, x1, y_bot_pdf])
+                    hl = Highlight(
+                        rect=RectangleObject((min(xs_all), min(ys_all), max(xs_all), max(ys_all))),
+                        quad_points=ArrayObject([FloatObject(v) for v in quad_pts]),
+                        highlight_color=_hex_no_hash(item.get("colorHex", "#00D2FF")),
+                        printing=True,
+                    )
+                    hl[NameObject("/CA")] = FloatObject(opacity)
+                    hl[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    writer.add_annotation(page_number=dst_idx, annotation=hl)
 
                 page_a = annots.get(str(idx), {})
                 for fr in page_a.get("formulas", []):
-                    box = page.add_rect_annot(pymupdf.Rect(fr[0] * pw, fr[1] * ph, fr[2] * pw, fr[3] * ph))
-                    box.set_colors(stroke=RED_INK)
-                    box.set_border(width=1.25)
-                    box.set_info(subject="ChromaNCERT")
-                    box.update()
+                    rect_pdf = RectangleObject((fr[0] * pw, ph - fr[3] * ph, fr[2] * pw, ph - fr[1] * ph))
+                    box = Rectangle(rect=rect_pdf, border_color=_hex_no_hash(rgb01_to_hex(RED_INK)))
+                    box[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(1.25)})
+                    box[NameObject("/F")] = NumberObject(4)
+                    box[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    writer.add_annotation(page_number=dst_idx, annotation=box)
 
                 for pt in page_a.get("checks", []):
                     x_right = max(pt[0] * pw - 3.0, 10.0)
                     x_left = max(x_right - 9.0, 2.0)
                     y_mid = pt[1] * ph + 5.0
-                    ink = page.add_ink_annot([[(x_left, y_mid), (x_left + 3.0, y_mid + 3.5), (x_right, y_mid - 4.0)]])
-                    ink.set_colors(stroke=RED_INK)
-                    ink.set_border(width=1.6)
-                    ink.set_info(subject="ChromaNCERT")
-                    ink.update()
+                    pts_pdf = [
+                        (x_left, ph - y_mid),
+                        (x_left + 3.0, ph - (y_mid + 3.5)),
+                        (x_right, ph - (y_mid - 4.0)),
+                    ]
+                    ink_coords = ArrayObject([FloatObject(c) for pair in pts_pdf for c in pair])
+                    xs = [p[0] for p in pts_pdf]
+                    ys = [p[1] for p in pts_pdf]
+                    ink = DictionaryObject({
+                        NameObject("/Type"): NameObject("/Annot"),
+                        NameObject("/Subtype"): NameObject("/Ink"),
+                        NameObject("/Rect"): RectangleObject((min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2)),
+                        NameObject("/InkList"): ArrayObject([ink_coords]),
+                        NameObject("/C"): ArrayObject([FloatObject(c) for c in RED_INK]),
+                        NameObject("/BS"): DictionaryObject({NameObject("/W"): FloatObject(1.6)}),
+                        NameObject("/F"): NumberObject(4),
+                        NameObject("/Subj"): TextStringObject("SpectraStudy"),
+                    })
+                    writer.add_annotation(page_number=dst_idx, annotation=ink)
 
                 for p in page_a.get("pyqs", []):
                     pr = p["rect"]
-                    tag = page.add_freetext_annot(
-                        pymupdf.Rect(pr[0] * pw, pr[1] * ph, pr[2] * pw, pr[3] * ph),
-                        p["text"],
-                        fontsize=float(p.get("fontsize", 5.5)),
-                        fontname="hebo",
-                        text_color=RED_INK,
-                        fill_color=PYQ_FILL,
-                        align=pymupdf.TEXT_ALIGN_CENTER,
+                    tag = FreeText(
+                        text=sanitize_ascii_pdf_text(p["text"]),
+                        rect=RectangleObject((pr[0] * pw, ph - pr[3] * ph, pr[2] * pw, ph - pr[1] * ph)),
+                        font="Helvetica",
+                        bold=True,
+                        font_size=f"{float(p.get('fontsize', 5.5)):.1f}pt",
+                        font_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
+                        border_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
+                        background_color=_hex_no_hash(rgb01_to_hex(PYQ_FILL)),
                     )
-                    tag.set_border(width=0.25)
-                    tag.set_info(subject="ChromaNCERT")
-                    tag.update()
+                    tag[NameObject("/Q")] = NumberObject(1)
+                    tag[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.25)})
+                    tag[NameObject("/F")] = NumberObject(4)
+                    tag[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    writer.add_annotation(page_number=dst_idx, annotation=tag)
 
                 for f in page_a.get("flowcharts", []):
                     fr = f["rect"]
                     is_mnem = f.get("noteType") == "mnemonic"
-                    card = page.add_freetext_annot(
-                        pymupdf.Rect(fr[0] * pw, fr[1] * ph, fr[2] * pw, fr[3] * ph),
-                        f["text"],
-                        fontsize=6.6,
-                        fontname="helv",
-                        text_color=MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT,
-                        fill_color=MNEMONIC_FILL if is_mnem else FLOWCHART_FILL,
-                        align=pymupdf.TEXT_ALIGN_LEFT,
+                    card = FreeText(
+                        text=sanitize_ascii_pdf_text(f["text"]),
+                        rect=RectangleObject((fr[0] * pw, ph - fr[3] * ph, fr[2] * pw, ph - fr[1] * ph)),
+                        font="Helvetica",
+                        bold=False,
+                        font_size="6.6pt",
+                        font_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT)),
+                        border_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT)),
+                        background_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_FILL if is_mnem else FLOWCHART_FILL)),
                     )
-                    card.set_border(width=0.6)
-                    card.set_info(subject="ChromaNCERT")
-                    card.update()
+                    card[NameObject("/Q")] = NumberObject(0)
+                    card[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.6)})
+                    card[NameObject("/F")] = NumberObject(4)
+                    card[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    writer.add_annotation(page_number=dst_idx, annotation=card)
 
                 for tb in page_a.get("textboxes", []):
                     raw_tb_txt = str(tb.get("text", "")).replace("\r\n", "\n").replace("\r", "\n").strip()
@@ -2327,72 +2945,25 @@ class HighlightAppAPI:
                     y1 = min(ph, max(y0 + 18.0, r[3] * ph))
                     bg = str(tb.get("bgHex", "transparent"))
                     has_bg = bg not in ("", "transparent", "none")
-                    fill_col = hex_to_rgb01(bg) if has_bg else None
-                    tb_annot = page.add_freetext_annot(
-                        pymupdf.Rect(x0, y0, x1, y1),
-                        txt,
-                        fontsize=max(7.0, min(28.0, float(tb.get("fontSize", 11)))),
-                        fontname="helv",
-                        text_color=hex_to_rgb01(str(tb.get("colorHex", "#111827"))),
-                        fill_color=fill_col,
-                        align=pymupdf.TEXT_ALIGN_LEFT,
+                    fs = max(7.0, min(28.0, float(tb.get("fontSize", 11))))
+                    tb_annot = FreeText(
+                        text=txt,
+                        rect=RectangleObject((x0, ph - y1, x1, ph - y0)),
+                        font="Helvetica",
+                        bold=False,
+                        font_size=f"{fs:.1f}pt",
+                        font_color=_hex_no_hash(str(tb.get("colorHex", "#111827")), "111827"),
+                        border_color=_hex_no_hash(str(tb.get("colorHex", "#111827")), "111827") if has_bg else None,
+                        background_color=_hex_no_hash(bg, "fffdf5") if has_bg else None,
                     )
-                    tb_annot.set_border(width=0.5 if has_bg else 0.0)
-                    tb_annot.set_info(subject="ChromaNCERT")
-                    tb_annot.update()
+                    tb_annot[NameObject("/Q")] = NumberObject(0)
+                    tb_annot[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.5 if has_bg else 0.0)})
+                    tb_annot[NameObject("/F")] = NumberObject(4)
+                    tb_annot[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    writer.add_annotation(page_number=dst_idx, annotation=tb_annot)
 
-            if payload.get("add_legend"):
-                leg_page = out_doc.new_page(pno=0, width=595, height=842)
-                leg_page.insert_text((48, 56), "Chroma NCERT - Colour Code & Topic Legend", fontsize=18, fontname="hebo", color=(0.04, 0.06, 0.12))
-                y = 100
-                topic_map = payload.get("topicMap") or []
-                if topic_map:
-                    leg_page.insert_text((48, y), "Topics Covered:", fontsize=12, fontname="hebo", color=(0.15, 0.15, 0.15))
-                    y += 18
-                    for t_entry in topic_map[:12]:
-                        leg_page.draw_rect(pymupdf.Rect(48, y - 9, 76, y + 5), color=(0.3, 0.3, 0.3), fill=hex_to_rgb01(t_entry["hex"]), width=0.6)
-                        leg_page.insert_text((86, y + 2), sanitize_ascii_pdf_text(f"{t_entry['topic']} ({t_entry['id']})"), fontsize=9.8, fontname="helv", color=(0.15, 0.15, 0.15))
-                        y += 20
-                    y += 10
-                leg_page.insert_text((48, y), "Colour Palette:", fontsize=12, fontname="hebo", color=(0.15, 0.15, 0.15))
-                y += 18
-                pal_start_y = y
-                col_x = 48
-                max_pal_y = y
-                for sw in (payload.get("swatches") or []):
-                    if y > 710:
-                        if col_x < 280:
-                            col_x = 305
-                            y = pal_start_y
-                        else:
-                            break
-                    swatch_rect = pymupdf.Rect(col_x, y - 9, col_x + 28, y + 5)
-                    leg_page.draw_rect(swatch_rect, color=(0.3, 0.3, 0.3), fill=hex_to_rgb01(sw["hex"]), width=0.6)
-                    lbl_txt = f"{sw['id'].capitalize()}: {sanitize_ascii_pdf_text(sw['label'])}"
-                    if len(lbl_txt) > 36 and col_x >= 280:
-                        lbl_txt = lbl_txt[:33] + "..."
-                    leg_page.insert_text((col_x + 38, y + 2), lbl_txt, fontsize=8.8 if col_x >= 280 else 9.2, fontname="helv", color=(0.15, 0.15, 0.15))
-                    y += 18
-                    if y > max_pal_y:
-                        max_pal_y = y
-                y = max_pal_y + 12
-                if payload.get("enable_pyq", True):
-                    leg_page.draw_rect(pymupdf.Rect(48, y - 11, 108, y + 5), color=RED_INK, fill=PYQ_FILL, width=0.6)
-                    leg_page.insert_text((55, y + 1), "NEET 2024", fontsize=8, fontname="hebo", color=RED_INK)
-                    leg_page.insert_text((120, y + 1), "Left-margin red badge: Line previously tested in NEET PYQs", fontsize=10, fontname="helv", color=(0.15, 0.15, 0.15))
-                    y += 26
-                if payload.get("enable_formulas", True):
-                    leg_page.draw_rect(pymupdf.Rect(48, y - 11, 108, y + 5), color=RED_INK, width=1.2)
-                    leg_page.insert_text((56, y + 1), "S = CA^Z", fontsize=8, fontname="hebo", color=(0.2, 0.2, 0.2))
-                    leg_page.insert_text((120, y + 1), "Red box: Must-memorise formula (red tick marks variable defs)", fontsize=10, fontname="helv", color=(0.15, 0.15, 0.15))
-                    y += 26
-                if payload.get("enable_flowcharts", True):
-                    leg_page.draw_rect(pymupdf.Rect(48, y - 11, 108, y + 5), color=FLOWCHART_TEXT, fill=FLOWCHART_FILL, width=0.6)
-                    leg_page.insert_text((53, y + 1), "A -> B -> C", fontsize=7.5, fontname="helv", color=FLOWCHART_TEXT)
-                    leg_page.insert_text((120, y + 1), "Blank-side card: Arrow flowchart or diagram mnemonic", fontsize=10, fontname="helv", color=(0.15, 0.15, 0.15))
-
-            out_doc.save(tmp_path, garbage=(1 if fast_mode else 4), deflate=True)
-            out_doc.close()
+            with open(tmp_path, "wb") as out_f:
+                writer.write(out_f)
             with self._export_lock:
                 if require_meta_file is not None and not require_meta_file.exists():
                     return {"cancelled": True}
@@ -2400,7 +2971,7 @@ class HighlightAppAPI:
             return {"saved_path": out_path, "filename": os.path.basename(out_path)}
         finally:
             try:
-                out_doc.close()
+                src_stream.close()
             except Exception:
                 pass
             if os.path.exists(tmp_path):
@@ -2412,24 +2983,31 @@ class HighlightAppAPI:
 
 def main() -> None:
     enable_high_dpi_awareness()
+    _migrate_legacy_data_dirs()
     api = HighlightAppAPI()
     html_file = resource_path("ui_studio.html")
-    ico_file = resource_path("app_icon.ico")
+    ico_file = resource_path("assets/spectrastudy_icon.ico")
+    if not ico_file.exists():
+        ico_file = resource_path("app_icon.ico")
+    wx, wy, ww, wh = get_screen_work_area()
 
     window = webview.create_window(
-        title="Chroma NCERT",
+        title="SpectraStudy",
         url=html_file.as_uri(),
         js_api=api,
-        width=1260,
-        height=800,
+        x=wx,
+        y=wy,
+        width=ww,
+        height=wh,
         min_size=(960, 620),
         frameless=True,
         easy_drag=False,
-        background_color="#0B101E",
+        background_color="#FFFFFF",
         text_select=False,
         zoomable=False,
     )
     api._attach_window(window)
+    window.events.shown += api._on_window_shown
     webview.start(icon=str(ico_file) if ico_file.exists() else None)
 
 

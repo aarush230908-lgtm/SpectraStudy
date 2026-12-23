@@ -1,7 +1,7 @@
 {
-  "app_name": "Chroma NCERT",
-  "version": "1.0.0",
+  "app_name": "SpectraStudy",
+  "version": "2.0.0",
   "github_repo": "aarush230908-lgtm/chroma-ncert",
   "manifest_url": "",
-  "release_notes": "Initial shareable release of Chroma NCERT: AI topic-coded highlighter, custom bookshelf, Click-to-Type Text Boxes, Page Studio templates, movable flowcharts, and built-in self-updater."
+  "release_notes": "SpectraStudy rebrand: new logo and animated launch screen, minimalist 5-zone laptop workspace, PDF outline & Find bar, 10 customizable highlight categories, and live 8-color UI Theme Studio."
 }
