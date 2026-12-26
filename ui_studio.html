@@ -1088,6 +1088,7 @@
     }
     .pyq-badge {
       position: absolute;
+      min-width: 36px;
       background: #fff1f2;
       border: 1px solid #e11d48;
       color: #be123c;
@@ -1098,6 +1099,8 @@
       text-align: center;
       white-space: pre-line;
       pointer-events: none;
+      box-shadow: 0 1px 4px rgba(225, 29, 72, 0.15);
+      z-index: 4;
     }
     .margin-card {
       position: absolute;
@@ -3355,7 +3358,8 @@
         const dpi = targetRenderDpi();
         window.pywebview.api.render_page(idx, dpi).then(res => {
           pageRenderInFlight.delete(idx);
-          if (mySession !== renderSessionId || !res || !res.image) return;
+          const imgUri = res && (res.imgSrc || res.image);
+          if (mySession !== renderSessionId || !imgUri) return;
           state.pageData[idx] = {
             imgLoaded: true,
             renderedDpi: dpi,
@@ -3364,7 +3368,7 @@
           const pg = document.getElementById(`pdf-page-${idx}`);
           if (pg) {
             const img = pg.querySelector(".pdf-page-img");
-            if (img) img.src = res.image;
+            if (img) img.src = imgUri;
           }
         }).catch(() => {
           pageRenderInFlight.delete(idx);

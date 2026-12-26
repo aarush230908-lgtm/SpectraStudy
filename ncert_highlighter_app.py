@@ -27,6 +27,8 @@ from pypdf import PdfReader, PdfWriter
 from pypdf.annotations import FreeText, Highlight, Rectangle
 from pypdf.generic import (
     ArrayObject,
+    BooleanObject,
+    DecodedStreamObject,
     DictionaryObject,
     FloatObject,
     NameObject,
@@ -35,6 +37,7 @@ from pypdf.generic import (
     TextStringObject,
 )
 from reportlab.lib.colors import Color as RLColor
+from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfgen import canvas as rl_canvas
 
 CONFIG_PATH = Path.home() / ".spectrastudy_config.json"
@@ -211,8 +214,24 @@ def _hex_no_hash(hex_str: str, fallback: str = "00d2ff") -> str:
     return h if re.fullmatch(r"[0-9a-f]{6}", h) else fallback
 
 
-def _pdfium_page_words(page, pw: float, ph: float) -> list[tuple[float, float, float, float, str, int, int]]:
-    """Extract top-left word boxes (x0, y0, x1, y1, text, block_no, line_no) via PDFium."""
+def _page_crop_box(page) -> tuple[float, float, float, float, float]:
+    """Return (cb_x0, cb_y0, crop_w, crop_h, cb_y1) in PDF points matching PDFium raster output."""
+    pw, ph = page.get_size()
+    cw, ch = float(pw), float(ph)
+    try:
+        cb = page.get_cropbox()
+        if cb and len(cb) == 4:
+            x0, y0, x1, y1 = (float(v) for v in cb)
+            if x1 > x0 and y1 > y0:
+                return x0, y0, x1 - x0, y1 - y0, y1
+    except Exception:
+        pass
+    return 0.0, 0.0, cw, ch, ch
+
+
+def _pdfium_page_words(page, _pw: float = 0.0, _ph: float = 0.0) -> list[tuple[float, float, float, float, str, int, int]]:
+    """Extract top-left CropBox-relative word boxes (x0, y0, x1, y1, text, block_no, line_no) via PDFium."""
+    cb_x0, _cb_y0, _cw, _ch, cb_y1 = _page_crop_box(page)
     tp = page.get_textpage()
     try:
         full_text = tp.get_text_range() or ""
@@ -239,7 +258,7 @@ def _pdfium_page_words(page, pw: float, ph: float) -> list[tuple[float, float, f
                 l, b, r, t = tp.get_charbox(i, loose=True)
             except Exception:
                 continue
-            tx0, ty0, tx1, ty1 = float(l), float(ph - t), float(r), float(ph - b)
+            tx0, ty0, tx1, ty1 = float(l) - cb_x0, cb_y1 - float(t), float(r) - cb_x0, cb_y1 - float(b)
             if tx1 < tx0:
                 tx0, tx1 = tx1, tx0
             if ty1 < ty0:
@@ -464,6 +483,14 @@ def render_legend_page_bytes(payload: dict) -> bytes:
     c.setFillColor(_rl_color((0.04, 0.06, 0.12)))
     c.setFont("Helvetica-Bold", 18)
     c.drawString(48, ly(56), "SpectraStudy - Colour Code & Topic Legend")
+    swatches_list = payload.get("swatches") or []
+    swatch_names = {}
+    for sw in swatches_list:
+        sid = str(sw.get("id", ""))
+        key = str(sw.get("key", "")).strip()
+        lbl = str(sw.get("label", "")).strip()
+        short_tag = f"#{key}" if key else (lbl.split()[0] if lbl else sid)
+        swatch_names[sid] = short_tag
     y = 100
     topic_map = payload.get("topicMap") or []
     if topic_map:
@@ -478,7 +505,8 @@ def render_legend_page_bytes(payload: dict) -> bytes:
             c.rect(48, ly(y + 5), 28, 14, stroke=1, fill=1)
             c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
             c.setFont("Helvetica", 9.8)
-            c.drawString(86, ly(y + 2), sanitize_ascii_pdf_text(f"{t_entry['topic']} ({t_entry['id']})"))
+            tag_lbl = swatch_names.get(str(t_entry.get("id", "")), str(t_entry.get("id", "")))
+            c.drawString(86, ly(y + 2), sanitize_ascii_pdf_text(f"{t_entry['topic']} ({tag_lbl})"))
             y += 20
         y += 10
 
@@ -489,7 +517,7 @@ def render_legend_page_bytes(payload: dict) -> bytes:
     pal_start_y = y
     col_x = 48
     max_pal_y = y
-    for sw in (payload.get("swatches") or []):
+    for sw in swatches_list:
         if y > 710:
             if col_x < 280:
                 col_x = 305
@@ -500,9 +528,10 @@ def render_legend_page_bytes(payload: dict) -> bytes:
         c.setFillColor(_rl_color(hex_to_rgb01(sw["hex"])))
         c.setLineWidth(0.6)
         c.rect(col_x, ly(y + 5), 28, 14, stroke=1, fill=1)
-        lbl_txt = f"{sw['id'].capitalize()}: {sanitize_ascii_pdf_text(sw['label'])}"
-        if len(lbl_txt) > 36 and col_x >= 280:
-            lbl_txt = lbl_txt[:33] + "..."
+        key_tag = f"[{sw['key']}] " if sw.get("key") else ""
+        lbl_txt = f"{key_tag}{sanitize_ascii_pdf_text(sw['label'])}"
+        if len(lbl_txt) > 38 and col_x >= 280:
+            lbl_txt = lbl_txt[:35] + "..."
         c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
         c.setFont("Helvetica", 8.8 if col_x >= 280 else 9.2)
         c.drawString(col_x + 38, ly(y + 2), lbl_txt)
@@ -1020,7 +1049,7 @@ def build_system_prompt(
         else f"NCERT {subject}"
     )
     pyq_rule = (
-        '3. If a line is a known NEET / AIPMT Previous Year Question (PYQ), set "neet_pyq" to the year(s), e.g. "NEET 2024" or "NEET 2020, 2024". Otherwise set it to "".'
+        '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"). Set "" only if not PYQ-relevant.'
         if enable_pyq
         else '3. Set "neet_pyq" to "" for all items.'
     )
@@ -1030,7 +1059,7 @@ def build_system_prompt(
         else '4. Set "is_formula" and "is_variable_def" to false for all items.'
     )
     margin_rule = (
-        "5. Include up to 2 concise margin_notes per page for dense cause-effect chains (note_type: 'flowchart', 2-4 very short lines with ASCII '->' arrows) or diagram memory hooks (note_type: 'mnemonic'). Keep each line under 28 characters."
+        "5. Include up to 2 concise margin_notes per page for dense cause-effect chains or table comparisons (note_type: 'flowchart', 2-4 very short lines with ASCII '->' arrows) or diagram memory hooks (note_type: 'mnemonic'). Keep each line under 28 characters."
         if enable_flowcharts
         else '5. Return an empty list [] for "margin_notes".'
     )
@@ -1041,7 +1070,7 @@ def build_system_prompt(
             pairs = ", ".join(f'"{t}" -> "{v["id"]}"' for t, v in topic_color_map.items())
             existing_topics = f"\n   Already assigned topic colours (reuse these for continuing topics): {pairs}"
         color_instruction = (
-            f'2. Group every phrase by its NCERT section/topic ("topic", e.g., "Male Reproductive System", "Spermatogenesis"). '
+            f'2. Group every phrase by its NCERT section/topic ("topic", e.g., "Male Reproductive System", "Table 7.2 Trends"). '
             f'Use the SAME colour ID for all phrases belonging to the same topic, and switch to a DIFFERENT allowed colour ID when a new topic begins. '
             f'Choose colour IDs ONLY from: {allowed_keys}.{existing_topics}'
         )
@@ -1064,7 +1093,7 @@ You are an expert NEET UG {subject_note} annotator.
 Given the text of a single NCERT PDF page, identify high-yield phrases to highlight.
 
 Rules:
-1. Extract EXACT verbatim substrings (4 to 18 words long) from the page text so they can be located on the PDF. Never highlight entire paragraphs; alternate colours cleanly.
+1. Extract EXACT verbatim substrings (2 to 18 words long) from the page text so they can be located on the PDF. When the page contains NCERT Tables (properties, trends, ion colours, organisms, enzymes, hormones, examples), ALSO extract key high-yield table entries/anomalies verbatim (not just prose paragraphs). Never highlight entire paragraphs; alternate colours cleanly.
 {color_instruction}
 {pyq_rule}
 {formula_rule}
@@ -1148,39 +1177,94 @@ def _token_key(token: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", normalize_text(token).lower())
 
 
+def _group_matched_word_rects(matched_items: list[tuple]) -> list[PdfRect]:
+    line_rects: dict[tuple[int, int], PdfRect] = {}
+    for item in matched_items:
+        rect, blk, ln = item[1], item[2], item[3]
+        k = (blk, ln)
+        if k in line_rects:
+            line_rects[k] |= rect
+        else:
+            line_rects[k] = PdfRect(rect.x0, rect.y0, rect.x1, rect.y1)
+    return list(line_rects.values())
+
+
 def _search_by_word_sequence(page, phrase: str) -> list[PdfRect]:
     target_tokens = [_token_key(w) for w in normalize_text(phrase).split() if _token_key(w)]
-    if len(target_tokens) < 2:
+    if not target_tokens:
         return []
 
-    pw, ph = page.get_size()
-    raw_words = _pdfium_page_words(page, float(pw), float(ph))
+    raw_words = _pdfium_page_words(page)
     page_tokens = []
     for w in raw_words:
         key = _token_key(w[4])
         if key:
             page_tokens.append((key, PdfRect(w[0], w[1], w[2], w[3]), w[5], w[6]))
+    if not page_tokens:
+        return []
 
     n = len(target_tokens)
+    # 1) Exact consecutive normalized word sequence
     for idx in range(len(page_tokens) - n + 1):
         if all(page_tokens[idx + j][0] == target_tokens[j] for j in range(n)):
-            matched = page_tokens[idx : idx + n]
-            line_rects: dict[tuple[int, int], PdfRect] = {}
-            for _, rect, block_no, line_no in matched:
-                k = (block_no, line_no)
-                if k in line_rects:
-                    line_rects[k] |= rect
-                else:
-                    line_rects[k] = PdfRect(rect.x0, rect.y0, rect.x1, rect.y1)
-            return list(line_rects.values())
+            return _group_matched_word_rects(page_tokens[idx : idx + n])
+
+    # 2) Alphanumeric joined stream match (handles split/merged subscripts & table cells like '4f10 6s2' vs '4f 106s2')
+    target_joined = "".join(target_tokens)
+    if len(target_joined) >= 5:
+        buf_parts = []
+        spans = []
+        pos = 0
+        for tok_idx, (key, _r, _b, _l) in enumerate(page_tokens):
+            buf_parts.append(key)
+            spans.append((pos, pos + len(key), tok_idx))
+            pos += len(key)
+        stream = "".join(buf_parts)
+        hit_pos = stream.find(target_joined)
+        if hit_pos != -1:
+            hit_end = hit_pos + len(target_joined)
+            matched = [
+                page_tokens[tok_idx]
+                for s0, s1, tok_idx in spans
+                if s1 > hit_pos and s0 < hit_end
+            ]
+            if matched and (len(matched) >= 2 or len(target_joined) >= 6):
+                first_y = matched[0][1].y0
+                last_y = matched[-1][1].y1
+                if abs(last_y - first_y) <= 72.0:
+                    return _group_matched_word_rects(matched)
+
+    # 3) Compact gapped sequence match (handles table rows/cells with intervening symbols or footnote markers)
+    if n >= 2:
+        for idx in range(len(page_tokens)):
+            if page_tokens[idx][0] != target_tokens[0]:
+                continue
+            matched = [page_tokens[idx]]
+            cur = idx
+            ok = True
+            for tj in target_tokens[1:]:
+                found = -1
+                for step in range(1, 5):
+                    cand_i = cur + step
+                    if cand_i >= len(page_tokens):
+                        break
+                    if page_tokens[cand_i][0] == tj:
+                        found = cand_i
+                        break
+                if found == -1:
+                    ok = False
+                    break
+                cur = found
+                matched.append(page_tokens[cur])
+            if ok and abs(matched[-1][1].y1 - matched[0][1].y0) <= 56.0:
+                return _group_matched_word_rects(matched)
     return []
 
 
 def search_phrase_rects(page, phrase: str) -> list[PdfRect]:
     if not phrase:
         return []
-    pw, ph = page.get_size()
-    ph_f = float(ph)
+    cb_x0, _cb_y0, _cw, _ch, cb_y1 = _page_crop_box(page)
     candidates = [
         phrase,
         normalize_text(phrase),
@@ -1189,7 +1273,7 @@ def search_phrase_rects(page, phrase: str) -> list[PdfRect]:
     tp = page.get_textpage()
     try:
         for cand in candidates:
-            if len(cand) < 4:
+            if len(cand) < 3:
                 continue
             searcher = tp.search(cand, match_case=False)
             hit = searcher.get_next()
@@ -1199,7 +1283,7 @@ def search_phrase_rects(page, phrase: str) -> list[PdfRect]:
                 rects = []
                 for ri in range(n_rects):
                     l, b, r, t = tp.get_rect(ri)
-                    rects.append(PdfRect(float(l), ph_f - float(t), float(r), ph_f - float(b)))
+                    rects.append(PdfRect(float(l) - cb_x0, cb_y1 - float(t), float(r) - cb_x0, cb_y1 - float(b)))
                 if rects:
                     return rects
     except Exception:
@@ -1217,22 +1301,21 @@ def union_rects(rects: list[PdfRect]) -> PdfRect:
 
 
 def get_page_text_bounds(page) -> tuple[float, float]:
-    page_w, page_h = page.get_size()
+    _cb_x0, _cb_y0, page_w, page_h, _cb_y1 = _page_crop_box(page)
     x0_vals, x1_vals = [], []
-    for bx0, _by0, bx1, _by1, text in _pdfium_page_blocks(page, float(page_w), float(page_h)):
+    for bx0, _by0, bx1, _by1, text in _pdfium_page_blocks(page, page_w, page_h):
         if len(text.strip()) < 15 or (bx1 - bx0) < 20:
             continue
         x0_vals.append(bx0)
         x1_vals.append(bx1)
     min_x0 = min(x0_vals) if x0_vals else 72.0
-    max_x1 = max(x1_vals) if x1_vals else float(page_w) - 72.0
+    max_x1 = max(x1_vals) if x1_vals else page_w - 72.0
     return min_x0, max_x1
 
 
 def collect_page_obstacles(page) -> list[PdfRect]:
-    """Collect text blocks, images, and non-watermark diagrams for blank-side placement."""
-    pw, ph = page.get_size()
-    page_w, page_h = float(pw), float(ph)
+    """Collect CropBox-relative text blocks, images, and non-watermark diagrams."""
+    cb_x0, _cb_y0, page_w, page_h, cb_y1 = _page_crop_box(page)
     obstacles: list[PdfRect] = []
 
     for bx0, by0, bx1, by1, text in _pdfium_page_blocks(page, page_w, page_h):
@@ -1245,14 +1328,14 @@ def collect_page_obstacles(page) -> list[PdfRect]:
         for obj in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE, pdfium_c.FPDF_PAGEOBJ_PATH]):
             try:
                 l, b, r, t = obj.get_bounds()
-                bbox = PdfRect(float(l), page_h - float(t), float(r), page_h - float(b))
+                bbox = PdfRect(float(l) - cb_x0, cb_y1 - float(t), float(r) - cb_x0, cb_y1 - float(b))
             except Exception:
                 continue
             if bbox.is_empty or bbox.is_infinite:
                 continue
             if bbox.width > 0.78 * page_w or bbox.height > 0.78 * page_h:
                 continue
-            if bbox.y1 < 72.0 or bbox.y0 > page_h - 28.0:
+            if bbox.y1 < 64.0 or bbox.y0 > page_h - 24.0:
                 continue
             obstacles.append(bbox)
     except Exception:
@@ -1336,33 +1419,35 @@ def compute_pyq_rect(
     obstacles: list[PdfRect],
     occupied_rects: list[PdfRect],
 ) -> tuple[PdfRect | None, str, float]:
-    _page_w, page_h = page.get_size()
-    page_h = float(page_h)
+    _cb_x0, _cb_y0, page_w, page_h, _cb_y1 = _page_crop_box(page)
     col_x0 = _column_left_x_for_y(first_rect, obstacles, min_text_x0)
-    if col_x0 >= 48.0:
-        tag_x1 = col_x0 - 4.0
-        tag_x0 = max(6.0, tag_x1 - 38.0)
-        fontsize = 5.6
-        max_chars = 10
+    slots: list[tuple[float, float, float, int]] = []
+    if col_x0 >= 50.0:
+        x1 = col_x0 - 4.0
+        slots.append((max(6.0, x1 - 44.0), x1, 5.8, 10))
     else:
-        tag_x0 = 2.0
-        tag_x1 = max(29.0, col_x0 - 2.5)
-        fontsize = 5.2
-        max_chars = 9
+        slots.append((4.0, max(38.0, col_x0 - 2.0), 5.2, 9))
+    # Fallback slot on right margin so PYQs near tables/left gutters never get dropped
+    if page_w >= 200.0:
+        slots.append((page_w - 48.0, page_w - 4.0, 5.4, 10))
 
-    wrapped_tag, num_lines = wrap_pyq_tag(pyq_tag, max_chars=max_chars)
-    tag_h = max(10.0, num_lines * 7.5 + 2.5)
-    y_start = max(16.0, min(first_rect.y0, page_h - tag_h - 16.0))
+    y_offsets = [0.0]
+    for k in range(1, 22):
+        y_offsets.extend([float(k), -float(k)])
 
-    for step in range(25):
-        y = y_start + step * (tag_h + 2.0)
-        if y + tag_h > page_h - 16.0:
-            break
-        cand = PdfRect(tag_x0, y, tag_x1, y + tag_h)
-        if not any(cand.intersects(occ) for occ in occupied_rects):
-            occupied_rects.append(cand)
-            return cand, wrapped_tag, fontsize
-    return None, "", fontsize
+    for tag_x0, tag_x1, fontsize, max_chars in slots:
+        wrapped_tag, num_lines = wrap_pyq_tag(pyq_tag, max_chars=max_chars)
+        tag_h = max(11.0, num_lines * (fontsize * 1.35) + 3.5)
+        y_start = max(14.0, min(first_rect.y0, page_h - tag_h - 14.0))
+        for step in y_offsets:
+            y = y_start + step * (tag_h + 2.0)
+            if y < 14.0 or y + tag_h > page_h - 14.0:
+                continue
+            cand = PdfRect(tag_x0, y, tag_x1, y + tag_h)
+            if not any(cand.intersects(occ) for occ in occupied_rects):
+                occupied_rects.append(cand)
+                return cand, wrapped_tag, fontsize
+    return None, "", 5.6
 
 
 def compute_margin_note_slot(
@@ -1416,6 +1501,220 @@ def compute_margin_note_slot(
 # =============================================================================
 # Minimalist PyWebView Backend API
 # =============================================================================
+def _pdf_str_escape(text: str) -> str:
+    return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _wrap_pdf_lines(text: str, max_w: float, font_rl: str, font_size: float) -> list[str]:
+    clean = sanitize_ascii_pdf_text(text).replace("\r\n", "\n").replace("\r", "\n")
+    out: list[str] = []
+    for raw_line in clean.split("\n"):
+        stripped = raw_line.strip()
+        if not stripped:
+            out.append("")
+            continue
+        words = stripped.split(" ")
+        cur = ""
+        for w in words:
+            cand = f"{cur} {w}".strip() if cur else w
+            if pdfmetrics.stringWidth(cand, font_rl, font_size) <= max_w:
+                cur = cand
+            else:
+                if cur:
+                    out.append(cur)
+                    cur = w
+                else:
+                    part = ""
+                    for ch in w:
+                        if pdfmetrics.stringWidth(part + ch, font_rl, font_size) <= max_w or not part:
+                            part += ch
+                        else:
+                            out.append(part)
+                            part = ch
+                    cur = part
+        if cur:
+            out.append(cur)
+    return out or [""]
+
+
+def _ensure_pdf_annot_resources(writer: PdfWriter, opacity: float) -> tuple[object, object, object]:
+    """Register standard Helvetica fonts, AcroForm DR, and Multiply ExtGState on writer."""
+    helv_ref = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+    }))
+    helvb_ref = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica-Bold"),
+        NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
+    }))
+    gs_ref = writer._add_object(DictionaryObject({
+        NameObject("/Type"): NameObject("/ExtGState"),
+        NameObject("/BM"): NameObject("/Multiply"),
+        NameObject("/ca"): FloatObject(opacity),
+        NameObject("/CA"): FloatObject(opacity),
+        NameObject("/AIS"): BooleanObject(False),
+    }))
+    root = writer._root_object
+    acro = root.get("/AcroForm")
+    acro_dict = acro.get_object() if acro is not None else DictionaryObject()
+    if NameObject("/Fields") not in acro_dict:
+        acro_dict[NameObject("/Fields")] = ArrayObject()
+    acro_dict[NameObject("/NeedAppearances")] = BooleanObject(False)
+    acro_dict[NameObject("/DR")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({
+            NameObject("/Helv"): helv_ref,
+            NameObject("/HelvB"): helvb_ref,
+        })
+    })
+    if acro is None:
+        root[NameObject("/AcroForm")] = writer._add_object(acro_dict)
+    return helv_ref, helvb_ref, gs_ref
+
+
+def _make_highlight_ap(
+    writer: PdfWriter,
+    quad_rects_pdf: list[tuple[float, float, float, float]],
+    bbox_pdf: tuple[float, float, float, float],
+    rgb: tuple[float, float, float],
+    gs_ref,
+):
+    bx0, by0, bx1, by1 = bbox_pdf
+    bw = max(1.0, bx1 - bx0)
+    bh = max(1.0, by1 - by0)
+    cmds = [f"q\n/H gs\n{rgb[0]:.3f} {rgb[1]:.3f} {rgb[2]:.3f} rg"]
+    for qx0, qy0, qx1, qy1 in quad_rects_pdf:
+        lx0, ly0 = max(0.0, qx0 - bx0), max(0.0, qy0 - by0)
+        lw = max(0.5, qx1 - qx0)
+        lh = max(0.5, qy1 - qy0)
+        r_cap = min(lh * 0.28, lw * 0.18)
+        if lw > 2.2 * r_cap and lh > 2.0:
+            x_l, x_r = lx0 + r_cap, lx0 + lw - r_cap
+            cmds.append(
+                f"{x_l:.2f} {ly0:.2f} m "
+                f"{lx0:.2f} {ly0:.2f} {lx0:.2f} {ly0 + lh:.2f} {x_l:.2f} {ly0 + lh:.2f} c "
+                f"{x_r:.2f} {ly0 + lh:.2f} l "
+                f"{lx0 + lw:.2f} {ly0 + lh:.2f} {lx0 + lw:.2f} {ly0:.2f} {x_r:.2f} {ly0:.2f} c f"
+            )
+        else:
+            cmds.append(f"{lx0:.2f} {ly0:.2f} {lw:.2f} {lh:.2f} re f")
+    cmds.append("Q\n")
+    ap = DecodedStreamObject()
+    ap.set_data("\n".join(cmds).encode("latin-1", errors="replace"))
+    ap[NameObject("/Type")] = NameObject("/XObject")
+    ap[NameObject("/Subtype")] = NameObject("/Form")
+    ap[NameObject("/BBox")] = RectangleObject((0.0, 0.0, bw, bh))
+    ap[NameObject("/Matrix")] = ArrayObject([NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)])
+    ap[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/ExtGState"): DictionaryObject({NameObject("/H"): gs_ref})
+    })
+    return writer._add_object(ap)
+
+
+def _make_freetext_ap(
+    writer: PdfWriter,
+    text: str,
+    rect_pdf: tuple[float, float, float, float],
+    cb_bounds: tuple[float, float, float, float],
+    font_ref,
+    font_key: str,
+    font_rl: str,
+    font_size: float,
+    text_rgb: tuple[float, float, float],
+    border_rgb: tuple[float, float, float] | None,
+    bg_rgb: tuple[float, float, float] | None,
+    border_w: float,
+    align_center: bool = False,
+):
+    x0, y0, x1, y1 = rect_pdf
+    cb_x0, cb_y0, cb_x1, cb_y1 = cb_bounds
+    x0 = max(cb_x0 + 1.0, min(x0, cb_x1 - 12.0))
+    x1 = min(cb_x1 - 1.0, max(x0 + 12.0, x1))
+    w = max(12.0, x1 - x0)
+    pad_x = 2.5 if align_center else 4.0
+    lines = _wrap_pdf_lines(text, max(8.0, w - 2.0 * pad_x), font_rl, font_size)
+    line_h = font_size * 1.24
+    needed_h = len(lines) * line_h + (4.0 if align_center else 6.0)
+    h = max(y1 - y0, needed_h)
+    y0 = max(cb_y0 + 1.0, y1 - h)
+    y1 = min(cb_y1 - 1.0, y0 + h)
+    h = max(8.0, y1 - y0)
+
+    cmds: list[str] = []
+    if bg_rgb is not None:
+        cmds.append(f"{bg_rgb[0]:.3f} {bg_rgb[1]:.3f} {bg_rgb[2]:.3f} rg 0 0 {w:.2f} {h:.2f} re f")
+    if border_rgb is not None and border_w > 0:
+        inset = border_w * 0.5
+        cmds.append(
+            f"{border_rgb[0]:.3f} {border_rgb[1]:.3f} {border_rgb[2]:.3f} RG {border_w:.2f} w "
+            f"{inset:.2f} {inset:.2f} {max(0.5, w - border_w):.2f} {max(0.5, h - border_w):.2f} re S"
+        )
+    cmds.append(f"q 0.8 0.8 {max(1.0, w - 1.6):.2f} {max(1.0, h - 1.6):.2f} re W n")
+    block_h = len(lines) * line_h
+    if align_center:
+        start_y = (h + block_h) * 0.5 - font_size * 0.90
+    else:
+        start_y = h - 3.0 - font_size * 0.88
+    for i, ln in enumerate(lines):
+        if not ln:
+            continue
+        lw = pdfmetrics.stringWidth(ln, font_rl, font_size)
+        tx = max(pad_x, (w - lw) * 0.5) if align_center else pad_x
+        ty = start_y - i * line_h
+        cmds.append(
+            f"BT {text_rgb[0]:.3f} {text_rgb[1]:.3f} {text_rgb[2]:.3f} rg "
+            f"/{font_key} {font_size:.1f} Tf 1 0 0 1 {tx:.2f} {ty:.2f} Tm ({_pdf_str_escape(ln)}) Tj ET"
+        )
+    cmds.append("Q\n")
+
+    ap = DecodedStreamObject()
+    ap.set_data("\n".join(cmds).encode("latin-1", errors="replace"))
+    ap[NameObject("/Type")] = NameObject("/XObject")
+    ap[NameObject("/Subtype")] = NameObject("/Form")
+    ap[NameObject("/BBox")] = RectangleObject((0.0, 0.0, w, h))
+    ap[NameObject("/Matrix")] = ArrayObject([NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)])
+    ap[NameObject("/Resources")] = DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject(f"/{font_key}"): font_ref})
+    })
+    return writer._add_object(ap), (x0, y0, x1, y1)
+
+
+def _make_square_ap(writer: PdfWriter, w: float, h: float, stroke_rgb: tuple[float, float, float], border_w: float):
+    bw = max(0.5, border_w)
+    inset = bw * 0.5
+    stream = (
+        f"q {stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG {bw:.2f} w "
+        f"{inset:.2f} {inset:.2f} {max(0.5, w - bw):.2f} {max(0.5, h - bw):.2f} re S Q\n"
+    )
+    ap = DecodedStreamObject()
+    ap.set_data(stream.encode("latin-1", errors="replace"))
+    ap[NameObject("/Type")] = NameObject("/XObject")
+    ap[NameObject("/Subtype")] = NameObject("/Form")
+    ap[NameObject("/BBox")] = RectangleObject((0.0, 0.0, max(1.0, w), max(1.0, h)))
+    ap[NameObject("/Matrix")] = ArrayObject([NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)])
+    return writer._add_object(ap)
+
+
+def _make_ink_ap(writer: PdfWriter, pts_pdf: list[tuple[float, float]], bbox_pdf: tuple[float, float, float, float], stroke_rgb: tuple[float, float, float], stroke_w: float):
+    bx0, by0, bx1, by1 = bbox_pdf
+    bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+    cmds = [f"q 1 J 1 j {stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG {stroke_w:.2f} w"]
+    for i, (px, py) in enumerate(pts_pdf):
+        op = "m" if i == 0 else "l"
+        cmds.append(f"{px - bx0:.2f} {py - by0:.2f} {op}")
+    cmds.append("S Q\n")
+    ap = DecodedStreamObject()
+    ap.set_data("\n".join(cmds).encode("latin-1", errors="replace"))
+    ap[NameObject("/Type")] = NameObject("/XObject")
+    ap[NameObject("/Subtype")] = NameObject("/Form")
+    ap[NameObject("/BBox")] = RectangleObject((0.0, 0.0, bw, bh))
+    ap[NameObject("/Matrix")] = ArrayObject([NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)])
+    return writer._add_object(ap)
+
+
 class HighlightAppAPI:
     def __init__(self):
         self._window: webview.Window | None = None
@@ -2220,52 +2519,93 @@ class HighlightAppAPI:
                 page_sizes.append({"w": pw, "h": ph})
 
                 if not saved_meta and idx < len(reader.pages):
+                    r_page = reader.pages[idx]
+                    cb = r_page.cropbox
+                    cb_x0, cb_y1 = float(cb.left), float(cb.top)
+                    cw = max(1.0, float(cb.width))
+                    ch = max(1.0, float(cb.height))
                     page_hls = []
-                    annots_ref = reader.pages[idx].get("/Annots")
+                    p_ann = {"formulas": [], "checks": [], "pyqs": [], "flowcharts": [], "textboxes": []}
+                    annots_ref = r_page.get("/Annots")
                     if annots_ref:
                         for annot_obj in annots_ref.get_object():
                             try:
                                 annot = annot_obj.get_object()
-                                if annot.get("/Subtype") != "/Highlight":
-                                    continue
-                                col_arr = annot.get("/C")
-                                stroke = [float(x) for x in col_arr] if col_arr and len(col_arr) >= 3 else (1.0, 0.92, 0.2)
-                                hex_col = rgb01_to_hex(stroke)
-                                qp = annot.get("/QuadPoints")
-                                rects = []
-                                if qp:
-                                    qvals = [float(x) for x in qp]
-                                    for k in range(0, len(qvals) - 7, 8):
-                                        xs = [qvals[k + m] for m in (0, 2, 4, 6)]
-                                        ys_pdf = [qvals[k + m] for m in (1, 3, 5, 7)]
-                                        y0_top = ph - max(ys_pdf)
-                                        y1_top = ph - min(ys_pdf)
+                                st = str(annot.get("/Subtype", ""))
+                                if st == "/Highlight":
+                                    col_arr = annot.get("/C")
+                                    stroke = [float(x) for x in col_arr] if col_arr and len(col_arr) >= 3 else (1.0, 0.92, 0.2)
+                                    hex_col = rgb01_to_hex(stroke)
+                                    qp = annot.get("/QuadPoints")
+                                    rects = []
+                                    if qp:
+                                        qvals = [float(x) for x in qp]
+                                        for k in range(0, len(qvals) - 7, 8):
+                                            xs = [qvals[k + m] - cb_x0 for m in (0, 2, 4, 6)]
+                                            ys_pdf = [qvals[k + m] for m in (1, 3, 5, 7)]
+                                            y0_top = cb_y1 - max(ys_pdf)
+                                            y1_top = cb_y1 - min(ys_pdf)
+                                            rects.append([
+                                                round(max(0.0, min(1.0, min(xs) / cw)), 5),
+                                                round(max(0.0, min(1.0, y0_top / ch)), 5),
+                                                round(max(0.0, min(1.0, max(xs) / cw)), 5),
+                                                round(max(0.0, min(1.0, y1_top / ch)), 5),
+                                            ])
+                                    if not rects and annot.get("/Rect"):
+                                        rv = [float(x) for x in annot.get("/Rect")]
                                         rects.append([
-                                            round(min(xs) / pw, 5),
-                                            round(y0_top / ph, 5),
-                                            round(max(xs) / pw, 5),
-                                            round(y1_top / ph, 5),
+                                            round(max(0.0, min(1.0, (min(rv[0], rv[2]) - cb_x0) / cw)), 5),
+                                            round(max(0.0, min(1.0, (cb_y1 - max(rv[1], rv[3])) / ch)), 5),
+                                            round(max(0.0, min(1.0, (max(rv[0], rv[2]) - cb_x0) / cw)), 5),
+                                            round(max(0.0, min(1.0, (cb_y1 - min(rv[1], rv[3])) / ch)), 5),
                                         ])
-                                if not rects and annot.get("/Rect"):
+                                    if rects:
+                                        page_hls.append({
+                                            "id": f"imp_{hl_counter}",
+                                            "colorHex": hex_col,
+                                            "colorId": "custom",
+                                            "rects": rects,
+                                        })
+                                        hl_counter += 1
+                                elif st == "/Square" and annot.get("/Rect"):
                                     rv = [float(x) for x in annot.get("/Rect")]
-                                    rects.append([
-                                        round(min(rv[0], rv[2]) / pw, 5),
-                                        round((ph - max(rv[1], rv[3])) / ph, 5),
-                                        round(max(rv[0], rv[2]) / pw, 5),
-                                        round((ph - min(rv[1], rv[3])) / ph, 5),
+                                    p_ann["formulas"].append([
+                                        round((min(rv[0], rv[2]) - cb_x0) / cw, 5),
+                                        round((cb_y1 - max(rv[1], rv[3])) / ch, 5),
+                                        round((max(rv[0], rv[2]) - cb_x0) / cw, 5),
+                                        round((cb_y1 - min(rv[1], rv[3])) / ch, 5),
                                     ])
-                                if rects:
-                                    page_hls.append({
-                                        "id": f"imp_{hl_counter}",
-                                        "colorHex": hex_col,
-                                        "colorId": "custom",
-                                        "rects": rects,
-                                    })
-                                    hl_counter += 1
+                                elif st == "/FreeText" and annot.get("/Rect"):
+                                    rv = [float(x) for x in annot.get("/Rect")]
+                                    txt = str(annot.get("/Contents", "")).strip()
+                                    if not txt:
+                                        continue
+                                    nr = [
+                                        round((min(rv[0], rv[2]) - cb_x0) / cw, 5),
+                                        round((cb_y1 - max(rv[1], rv[3])) / ch, 5),
+                                        round((max(rv[0], rv[2]) - cb_x0) / cw, 5),
+                                        round((cb_y1 - min(rv[1], rv[3])) / ch, 5),
+                                    ]
+                                    if ("NEET" in txt.upper() or "AIPMT" in txt.upper()) and (nr[2] - nr[0]) <= 0.16:
+                                        p_ann["pyqs"].append({"rect": nr, "text": txt, "fontsize": 5.6})
+                                    elif txt.startswith("[") or "->" in txt:
+                                        p_ann["flowcharts"].append({"rect": nr, "text": txt, "noteType": "flowchart"})
+                                    else:
+                                        p_ann["textboxes"].append({
+                                            "id": f"imp_tb_{hl_counter}",
+                                            "rect": nr,
+                                            "text": txt,
+                                            "fontSize": 11,
+                                            "colorHex": "#111827",
+                                            "bgHex": "#FFFDF5",
+                                        })
+                                        hl_counter += 1
                             except Exception:
                                 continue
                     if page_hls:
                         existing_highlights[str(idx)] = page_hls
+                    if any(p_ann.values()):
+                        existing_annots[str(idx)] = p_ann
 
             restored = False
             restored_opacity = None
@@ -2317,8 +2657,8 @@ class HighlightAppAPI:
                     break
                 page = self._doc.get_page(idx)
                 try:
-                    pw, ph = float(page.get_size()[0]), float(page.get_size()[1])
-                    if pw <= 0 or ph <= 0:
+                    cb_x0, _cb_y0, cw, ch, cb_y1 = _page_crop_box(page)
+                    if cw <= 0 or ch <= 0:
                         continue
                     tp = page.get_textpage()
                     try:
@@ -2333,10 +2673,10 @@ class HighlightAppAPI:
                             for ri in range(n_rects):
                                 l, b, r, t = tp.get_rect(ri)
                                 rects.append([
-                                    round(max(0.0, min(1.0, float(l) / pw)), 5),
-                                    round(max(0.0, min(1.0, (ph - float(t)) / ph)), 5),
-                                    round(max(0.0, min(1.0, float(r) / pw)), 5),
-                                    round(max(0.0, min(1.0, (ph - float(b)) / ph)), 5),
+                                    round(max(0.0, min(1.0, (float(l) - cb_x0) / cw)), 5),
+                                    round(max(0.0, min(1.0, (cb_y1 - float(t)) / ch)), 5),
+                                    round(max(0.0, min(1.0, (float(r) - cb_x0) / cw)), 5),
+                                    round(max(0.0, min(1.0, (cb_y1 - float(b)) / ch)), 5),
                                 ])
                             if rects:
                                 hits.append({"page": idx, "rects": rects})
@@ -2449,19 +2789,19 @@ class HighlightAppAPI:
                 return {}
             page = self._doc[page_idx]
             try:
-                pw, ph = float(page.get_width()), float(page.get_height())
-                scale = min(200, max(96, int(dpi))) / 72.0
-                bitmap = page.render(scale=scale, may_draw_forms=False)
+                _cb_x0, _cb_y0, cw, ch, _cb_y1 = _page_crop_box(page)
+                scale = min(240, max(96, int(dpi))) / 72.0
+                bitmap = page.render(scale=scale, draw_annots=False, may_draw_forms=False)
                 pil_img = bitmap.to_pil()
                 words = [
                     [
-                        round(w[0] / pw, 4),
-                        round(w[1] / ph, 4),
-                        round(w[2] / pw, 4),
-                        round(w[3] / ph, 4),
+                        round(max(0.0, min(1.0, w[0] / cw)), 4),
+                        round(max(0.0, min(1.0, w[1] / ch)), 4),
+                        round(max(0.0, min(1.0, w[2] / cw)), 4),
+                        round(max(0.0, min(1.0, w[3] / ch)), 4),
                         w[4][:28],
                     ]
-                    for w in _pdfium_page_words(page, pw, ph)
+                    for w in _pdfium_page_words(page)
                 ]
             finally:
                 page.close()
@@ -2469,8 +2809,10 @@ class HighlightAppAPI:
         buf = io.BytesIO()
         pil_img.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+        uri = f"data:image/png;base64,{b64}"
         return {
-            "imgSrc": f"data:image/png;base64,{b64}",
+            "imgSrc": uri,
+            "image": uri,
             "words": words,
         }
 
@@ -2596,7 +2938,7 @@ class HighlightAppAPI:
             swatches = run_opts["swatches"]
             color_mode = run_opts.get("color_mode", "hybrid")
             topic_color_map: dict[str, dict] = {}
-            swatch_map = {sw["id"]: sw for sw in swatches}
+            swatch_map = {str(sw["id"]).lower(): sw for sw in swatches}
             fallback_sw = swatches[0]
             target_pages = run_opts["target_pages"]
             total_target = len(target_pages)
@@ -2648,7 +2990,7 @@ class HighlightAppAPI:
                         break
                     page = self._doc[idx]
                     try:
-                        pw, ph = float(page.get_width()), float(page.get_height())
+                        _cb_x0, _cb_y0, pw, ph, _cb_y1 = _page_crop_box(page)
                         min_x0, max_x1 = get_page_text_bounds(page)
                         obstacles = collect_page_obstacles(page)
                         occupied_rects: list[PdfRect] = []
@@ -2814,6 +3156,7 @@ class HighlightAppAPI:
         try:
             reader = PdfReader(src_stream)
             writer = PdfWriter()
+            helv_ref, helvb_ref, gs_ref = _ensure_pdf_annot_resources(writer, opacity)
             offset = 0
             if payload.get("add_legend"):
                 leg_bytes = render_legend_page_bytes(payload)
@@ -2825,8 +3168,14 @@ class HighlightAppAPI:
                 writer.add_page(page)
                 dst_idx = idx + offset
                 dst_page = writer.pages[dst_idx]
-                pw = float(dst_page.mediabox.width)
-                ph = float(dst_page.mediabox.height)
+                cb = dst_page.cropbox
+                cb_x0 = float(cb.left)
+                cb_y0 = float(cb.bottom)
+                cb_x1 = float(cb.right)
+                cb_y1 = float(cb.top)
+                cw = max(1.0, cb_x1 - cb_x0)
+                ch = max(1.0, cb_y1 - cb_y0)
+                cb_bounds = (cb_x0, cb_y0, cb_x1, cb_y1)
 
                 # Clear prior SpectraStudy / legacy ChromaNCERT annotations so edits/deletions persist cleanly
                 annots_ref = dst_page.get("/Annots")
@@ -2848,90 +3197,126 @@ class HighlightAppAPI:
                         continue
                     xs_all, ys_all = [], []
                     quad_pts = []
+                    quad_rects_pdf = []
                     for r in raw_rects:
-                        x0, x1 = r[0] * pw, r[2] * pw
-                        y_top_pdf, y_bot_pdf = ph - (r[1] * ph), ph - (r[3] * ph)
+                        x0, x1 = cb_x0 + r[0] * cw, cb_x0 + r[2] * cw
+                        y_top_pdf, y_bot_pdf = cb_y1 - (r[1] * ch), cb_y1 - (r[3] * ch)
                         xs_all.extend([x0, x1])
                         ys_all.extend([y_bot_pdf, y_top_pdf])
                         quad_pts.extend([x0, y_top_pdf, x1, y_top_pdf, x0, y_bot_pdf, x1, y_bot_pdf])
+                        quad_rects_pdf.append((min(x0, x1), min(y_bot_pdf, y_top_pdf), max(x0, x1), max(y_bot_pdf, y_top_pdf)))
+                    bbox_hl = (min(xs_all), min(ys_all), max(xs_all), max(ys_all))
+                    col_hex = _hex_no_hash(item.get("colorHex", "#00D2FF"))
                     hl = Highlight(
-                        rect=RectangleObject((min(xs_all), min(ys_all), max(xs_all), max(ys_all))),
+                        rect=RectangleObject(bbox_hl),
                         quad_points=ArrayObject([FloatObject(v) for v in quad_pts]),
-                        highlight_color=_hex_no_hash(item.get("colorHex", "#00D2FF")),
+                        highlight_color=col_hex,
                         printing=True,
                     )
                     hl[NameObject("/CA")] = FloatObject(opacity)
+                    hl[NameObject("/BM")] = NameObject("/Multiply")
+                    hl[NameObject("/F")] = NumberObject(4)
                     hl[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    ap_hl = _make_highlight_ap(writer, quad_rects_pdf, bbox_hl, hex_to_rgb01(col_hex), gs_ref)
+                    hl[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_hl})
                     writer.add_annotation(page_number=dst_idx, annotation=hl)
 
                 page_a = annots.get(str(idx), {})
                 for fr in page_a.get("formulas", []):
-                    rect_pdf = RectangleObject((fr[0] * pw, ph - fr[3] * ph, fr[2] * pw, ph - fr[1] * ph))
+                    fx0, fy0 = cb_x0 + fr[0] * cw, cb_y1 - fr[3] * ch
+                    fx1, fy1 = cb_x0 + fr[2] * cw, cb_y1 - fr[1] * ch
+                    rect_pdf = RectangleObject((fx0, fy0, fx1, fy1))
                     box = Rectangle(rect=rect_pdf, border_color=_hex_no_hash(rgb01_to_hex(RED_INK)))
                     box[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(1.25)})
                     box[NameObject("/F")] = NumberObject(4)
                     box[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    ap_sq = _make_square_ap(writer, fx1 - fx0, fy1 - fy0, RED_INK, 1.25)
+                    box[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_sq})
                     writer.add_annotation(page_number=dst_idx, annotation=box)
 
                 for pt in page_a.get("checks", []):
-                    x_right = max(pt[0] * pw - 3.0, 10.0)
-                    x_left = max(x_right - 9.0, 2.0)
-                    y_mid = pt[1] * ph + 5.0
+                    x_right = max(cb_x0 + pt[0] * cw - 3.0, cb_x0 + 10.0)
+                    x_left = max(x_right - 9.0, cb_x0 + 2.0)
+                    y_mid = pt[1] * ch + 5.0
                     pts_pdf = [
-                        (x_left, ph - y_mid),
-                        (x_left + 3.0, ph - (y_mid + 3.5)),
-                        (x_right, ph - (y_mid - 4.0)),
+                        (x_left, cb_y1 - y_mid),
+                        (x_left + 3.0, cb_y1 - (y_mid + 3.5)),
+                        (x_right, cb_y1 - (y_mid - 4.0)),
                     ]
                     ink_coords = ArrayObject([FloatObject(c) for pair in pts_pdf for c in pair])
                     xs = [p[0] for p in pts_pdf]
                     ys = [p[1] for p in pts_pdf]
+                    bbox_ink = (min(xs) - 2.0, min(ys) - 2.0, max(xs) + 2.0, max(ys) + 2.0)
+                    ap_ink = _make_ink_ap(writer, pts_pdf, bbox_ink, RED_INK, 1.6)
                     ink = DictionaryObject({
                         NameObject("/Type"): NameObject("/Annot"),
                         NameObject("/Subtype"): NameObject("/Ink"),
-                        NameObject("/Rect"): RectangleObject((min(xs) - 2, min(ys) - 2, max(xs) + 2, max(ys) + 2)),
+                        NameObject("/Rect"): RectangleObject(bbox_ink),
                         NameObject("/InkList"): ArrayObject([ink_coords]),
                         NameObject("/C"): ArrayObject([FloatObject(c) for c in RED_INK]),
                         NameObject("/BS"): DictionaryObject({NameObject("/W"): FloatObject(1.6)}),
                         NameObject("/F"): NumberObject(4),
                         NameObject("/Subj"): TextStringObject("SpectraStudy"),
+                        NameObject("/AP"): DictionaryObject({NameObject("/N"): ap_ink}),
                     })
                     writer.add_annotation(page_number=dst_idx, annotation=ink)
 
                 for p in page_a.get("pyqs", []):
                     pr = p["rect"]
+                    fs = float(p.get("fontsize", 5.6))
+                    txt_p = sanitize_ascii_pdf_text(p["text"])
+                    r_pdf = (cb_x0 + pr[0] * cw, cb_y1 - pr[3] * ch, cb_x0 + pr[2] * cw, cb_y1 - pr[1] * ch)
+                    ap_pyq, adj_rect = _make_freetext_ap(
+                        writer, txt_p, r_pdf, cb_bounds,
+                        helvb_ref, "HelvB", "Helvetica-Bold", fs,
+                        RED_INK, RED_INK, PYQ_FILL, 0.45, align_center=True,
+                    )
                     tag = FreeText(
-                        text=sanitize_ascii_pdf_text(p["text"]),
-                        rect=RectangleObject((pr[0] * pw, ph - pr[3] * ph, pr[2] * pw, ph - pr[1] * ph)),
+                        text=txt_p,
+                        rect=RectangleObject(adj_rect),
                         font="Helvetica",
                         bold=True,
-                        font_size=f"{float(p.get('fontsize', 5.5)):.1f}pt",
+                        font_size=f"{fs:.1f}pt",
                         font_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
                         border_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
                         background_color=_hex_no_hash(rgb01_to_hex(PYQ_FILL)),
                     )
+                    tag[NameObject("/DA")] = TextStringObject(f"{RED_INK[0]:.3f} {RED_INK[1]:.3f} {RED_INK[2]:.3f} rg /HelvB {fs:.1f} Tf")
                     tag[NameObject("/Q")] = NumberObject(1)
-                    tag[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.25)})
+                    tag[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.45)})
                     tag[NameObject("/F")] = NumberObject(4)
                     tag[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    tag[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_pyq})
                     writer.add_annotation(page_number=dst_idx, annotation=tag)
 
                 for f in page_a.get("flowcharts", []):
                     fr = f["rect"]
                     is_mnem = f.get("noteType") == "mnemonic"
+                    fg_rgb = MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT
+                    bg_rgb = MNEMONIC_FILL if is_mnem else FLOWCHART_FILL
+                    txt_f = sanitize_ascii_pdf_text(f["text"])
+                    r_pdf = (cb_x0 + fr[0] * cw, cb_y1 - fr[3] * ch, cb_x0 + fr[2] * cw, cb_y1 - fr[1] * ch)
+                    ap_fc, adj_rect = _make_freetext_ap(
+                        writer, txt_f, r_pdf, cb_bounds,
+                        helv_ref, "Helv", "Helvetica", 6.6,
+                        fg_rgb, fg_rgb, bg_rgb, 0.65, align_center=False,
+                    )
                     card = FreeText(
-                        text=sanitize_ascii_pdf_text(f["text"]),
-                        rect=RectangleObject((fr[0] * pw, ph - fr[3] * ph, fr[2] * pw, ph - fr[1] * ph)),
+                        text=txt_f,
+                        rect=RectangleObject(adj_rect),
                         font="Helvetica",
                         bold=False,
                         font_size="6.6pt",
-                        font_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT)),
-                        border_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_TEXT if is_mnem else FLOWCHART_TEXT)),
-                        background_color=_hex_no_hash(rgb01_to_hex(MNEMONIC_FILL if is_mnem else FLOWCHART_FILL)),
+                        font_color=_hex_no_hash(rgb01_to_hex(fg_rgb)),
+                        border_color=_hex_no_hash(rgb01_to_hex(fg_rgb)),
+                        background_color=_hex_no_hash(rgb01_to_hex(bg_rgb)),
                     )
+                    card[NameObject("/DA")] = TextStringObject(f"{fg_rgb[0]:.3f} {fg_rgb[1]:.3f} {fg_rgb[2]:.3f} rg /Helv 6.6 Tf")
                     card[NameObject("/Q")] = NumberObject(0)
-                    card[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.6)})
+                    card[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.65)})
                     card[NameObject("/F")] = NumberObject(4)
                     card[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    card[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_fc})
                     writer.add_annotation(page_number=dst_idx, annotation=card)
 
                 for tb in page_a.get("textboxes", []):
@@ -2940,26 +3325,38 @@ class HighlightAppAPI:
                     r = tb.get("rect")
                     if not txt or not r or len(r) < 4:
                         continue
-                    x0, y0 = max(0.0, r[0] * pw), max(0.0, r[1] * ph)
-                    x1 = min(pw, max(x0 + 36.0, r[2] * pw))
-                    y1 = min(ph, max(y0 + 18.0, r[3] * ph))
+                    x0, y0 = max(0.0, r[0] * cw), max(0.0, r[1] * ch)
+                    x1 = min(cw, max(x0 + 36.0, r[2] * cw))
+                    y1 = min(ch, max(y0 + 18.0, r[3] * ch))
+                    r_pdf = (cb_x0 + x0, cb_y1 - y1, cb_x0 + x1, cb_y1 - y0)
                     bg = str(tb.get("bgHex", "transparent"))
                     has_bg = bg not in ("", "transparent", "none")
+                    fg_hex = _hex_no_hash(str(tb.get("colorHex", "#111827")), "111827")
+                    fg_rgb = hex_to_rgb01(fg_hex)
+                    bg_hex = _hex_no_hash(bg, "fffdf5") if has_bg else None
+                    bg_rgb = hex_to_rgb01(bg_hex) if bg_hex else None
                     fs = max(7.0, min(28.0, float(tb.get("fontSize", 11))))
+                    ap_tb, adj_rect = _make_freetext_ap(
+                        writer, txt, r_pdf, cb_bounds,
+                        helv_ref, "Helv", "Helvetica", fs,
+                        fg_rgb, fg_rgb if has_bg else None, bg_rgb, 0.55 if has_bg else 0.0, align_center=False,
+                    )
                     tb_annot = FreeText(
                         text=txt,
-                        rect=RectangleObject((x0, ph - y1, x1, ph - y0)),
+                        rect=RectangleObject(adj_rect),
                         font="Helvetica",
                         bold=False,
                         font_size=f"{fs:.1f}pt",
-                        font_color=_hex_no_hash(str(tb.get("colorHex", "#111827")), "111827"),
-                        border_color=_hex_no_hash(str(tb.get("colorHex", "#111827")), "111827") if has_bg else None,
-                        background_color=_hex_no_hash(bg, "fffdf5") if has_bg else None,
+                        font_color=fg_hex,
+                        border_color=fg_hex if has_bg else None,
+                        background_color=bg_hex,
                     )
+                    tb_annot[NameObject("/DA")] = TextStringObject(f"{fg_rgb[0]:.3f} {fg_rgb[1]:.3f} {fg_rgb[2]:.3f} rg /Helv {fs:.1f} Tf")
                     tb_annot[NameObject("/Q")] = NumberObject(0)
-                    tb_annot[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.5 if has_bg else 0.0)})
+                    tb_annot[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.55 if has_bg else 0.0)})
                     tb_annot[NameObject("/F")] = NumberObject(4)
                     tb_annot[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                    tb_annot[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_tb})
                     writer.add_annotation(page_number=dst_idx, annotation=tb_annot)
 
             with open(tmp_path, "wb") as out_f:

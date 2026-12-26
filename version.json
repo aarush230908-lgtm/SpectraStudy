@@ -1,7 +1,7 @@
 {
   "app_name": "SpectraStudy",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "github_repo": "aarush230908-lgtm/SpectraStudy",
   "manifest_url": "",
-  "release_notes": "SpectraStudy rebrand: new logo and animated launch screen, minimalist 5-zone laptop workspace, PDF outline & Find bar, 10 customizable highlight categories, and live 8-color UI Theme Studio."
+  "release_notes": "Fixed in-app PDF page rendering (tables and diagrams), added full ISO-32000 PDF appearance streams (/AP) so exported NEET PYQs, flowchart cards, formula boxes, and highlights are visible in all PDF viewers, aligned CropBox coordinates for official NCERT PDFs, and improved NCERT Table highlighting & phrase matching."
 }
