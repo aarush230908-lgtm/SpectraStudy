@@ -220,7 +220,7 @@ namespace SpectraStudySetup
 
             Label termsLbl = new Label
             {
-                Text = "Important Terms, Gemini API & AI Accuracy Notice:",
+                Text = "Important Terms, AI Providers & Accuracy Notice:",
                 Location = new Point(24, 252),
                 Size = new Size(492, 18),
                 Font = new Font("Segoe UI", 8.8f, FontStyle.Bold),
@@ -230,9 +230,9 @@ namespace SpectraStudySetup
 
             string termsText =
                 "1. INDEPENDENT STUDY TOOL: SpectraStudy is an independent study PDF tool and is NOT affiliated with, endorsed by, or sponsored by any exam board or publisher.\r\n\r\n" +
-                "2. SINGLE LOCAL GEMINI API KEY: AI Auto-Highlight requires your own single Google AI Studio Gemini API key. Your key is stored ONLY locally on your computer (plaintext JSON at %USERPROFILE%\\.spectrastudy_config.json) and is never sent to the developer or GitHub. Do not share your API key with anyone.\r\n\r\n" +
-                "3. GOOGLE TERMS & AGE REQUIREMENT: By using AI Auto-Highlight, you agree to comply with Google's Gemini API Terms of Service, usage quotas, and applicable age requirements (typically 18+ or with parental/guardian consent where required). Only the text of the PDF pages you choose is sent directly from your PC to Google Gemini.\r\n\r\n" +
-                "4. AI CAN MAKE MISTAKES (NO GUARANTEE): Gemini AI outputs—including highlights, topic labels, PYQ margin badges, formula boxes, flowcharts, and mnemonics—are automated suggestions and CAN BE INACCURATE, INCOMPLETE, OR MISLEADING. Always verify all facts, formulas, and exam years against your official textbook and exam sources. Do not rely solely on AI output for exams.\r\n\r\n" +
+                "2. SINGLE LOCAL API KEY (NO MULTI-KEY STORAGE): AI Auto-Highlight uses your own single API key for whichever provider you choose (Google Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, or Custom/Local). Only 1 key is stored locally on your computer (plaintext JSON at %USERPROFILE%\\.spectrastudy_config.json) and is never sent to the developer or GitHub.\r\n\r\n" +
+                "3. PROVIDER TERMS & AGE REQUIREMENT: By using AI Auto-Highlight, you agree to comply with your chosen AI provider's Terms of Service, usage quotas, and applicable age requirements (typically 18+ or with parental/guardian consent where required). Only the text of the PDF pages you choose is sent directly from your PC to your chosen AI endpoint.\r\n\r\n" +
+                "4. AI CAN MAKE MISTAKES (NO GUARANTEE): AI outputs—including highlights, topic labels, PYQ margin badges, formula boxes, flowcharts, and mnemonics—are automated suggestions and CAN BE INACCURATE, INCOMPLETE, OR MISLEADING. Always verify all facts, formulas, and exam years against your official textbook and exam sources. Do not rely solely on AI output for exams.\r\n\r\n" +
                 "5. AS-IS / NO WARRANTY & PRIVACY: Software is provided \"AS IS\" without warranty of any kind. Your PDFs, highlights, Text Boxes, themes, and notes stay locally in %USERPROFILE%\\.spectrastudy_library. Only open PDFs you are permitted to use.\r\n\r\n" +
                 "6. OPEN-SOURCE ENGINE: Built with permissive open-source libraries (pypdfium2, pypdf, reportlab, Pillow, pywebview, pydantic, google-genai) with zero AGPL dependencies.";
 
@@ -253,7 +253,7 @@ namespace SpectraStudySetup
 
             _chkAcceptTerms = new CheckBox
             {
-                Text = "I understand my Gemini API key is stored locally and that AI can make mistakes.",
+                Text = "I understand only 1 API key is stored locally and that AI can make mistakes.",
                 Checked = false,
                 Location = new Point(24, 416),
                 Size = new Size(492, 22),

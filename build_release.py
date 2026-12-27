@@ -129,12 +129,13 @@ Updates:
   - SpectraStudy checks: github.com/{ver_meta.get('github_repo', 'aarush230908-lgtm/SpectraStudy')}
   - Click v{version} in the right inspector footer to check for updates.
 
-Important Notice (Gemini API & AI Accuracy):
+Important Notice (AI Providers, Single API Key & AI Accuracy):
   - Independent study tool: NOT affiliated with or endorsed by any exam board or publisher.
-  - Single API key only: AI Auto-Highlight uses your own Gemini API key,
-    stored locally in %USERPROFILE%\\.spectrastudy_config.json (plaintext)
-    and never shared with the developer or GitHub. Follow Google's Gemini API
-    Terms of Service and age requirements (18+ or parental consent).
+  - Single API key only: AI Auto-Highlight uses 1 API key at a time for whichever AI provider
+    you choose (Gemini, OpenAI, Claude, Groq, OpenRouter, or Custom/Local), stored locally
+    in %USERPROFILE%\\.spectrastudy_config.json (plaintext) and never shared with the developer
+    or GitHub. Follow your chosen AI provider's Terms of Service and age requirements (18+ or
+    parental consent).
   - AI can make mistakes: Highlights, PYQ badges, formula boxes,
     flowcharts & mnemonics may be inaccurate or incomplete. Always verify
     with your official textbook. Provided "AS IS" without warranty.

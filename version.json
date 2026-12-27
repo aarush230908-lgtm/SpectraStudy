@@ -1,7 +1,7 @@
 {
   "app_name": "SpectraStudy",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "github_repo": "aarush230908-lgtm/SpectraStudy",
   "manifest_url": "",
-  "release_notes": "Fixed in-app PDF page rendering (tables and diagrams), added full ISO-32000 PDF appearance streams (/AP) so exported NEET PYQs, flowchart cards, formula boxes, and highlights are visible in all PDF viewers, aligned CropBox coordinates for official NCERT PDFs, and improved NCERT Table highlighting & phrase matching."
+  "release_notes": "Added multi-provider AI support (Google Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, Custom/Local OpenAI-compatible) while keeping only 1 local API key; added NEET PYQ NCERT-line outlining (dashed rose outlines in viewer with hover/click emphasis, manual + PYQ tagging, ISO-32000 dashed /AP PDF export & clean re-import); fixed 11001 DNS/network error handling with Base URL normalization/clearing and fixed in-app update detection."
 }

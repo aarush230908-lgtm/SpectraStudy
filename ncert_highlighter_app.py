@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -52,6 +53,15 @@ DEFAULT_APP_META = {
     "github_repo": "aarush230908-lgtm/SpectraStudy",
     "manifest_url": "",
     "release_notes": "",
+}
+
+AI_PROVIDERS = {
+    "gemini": {"label": "Google Gemini", "default_model": "gemini-3.5-flash-lite", "base_url": ""},
+    "openai": {"label": "OpenAI", "default_model": "gpt-4o-mini", "base_url": "https://api.openai.com/v1"},
+    "anthropic": {"label": "Anthropic Claude", "default_model": "claude-3-5-haiku-latest", "base_url": "https://api.anthropic.com/v1"},
+    "groq": {"label": "Groq", "default_model": "llama-3.3-70b-versatile", "base_url": "https://api.groq.com/openai/v1"},
+    "openrouter": {"label": "OpenRouter", "default_model": "google/gemini-2.5-flash", "base_url": "https://openrouter.ai/api/v1"},
+    "custom": {"label": "Custom / Local (OpenAI-Compatible)", "default_model": "llama3.2", "base_url": "http://localhost:11434/v1"},
 }
 
 DEFAULT_THEME = {
@@ -124,6 +134,7 @@ def extract_pdf_outline(reader: PdfReader) -> list[dict]:
 
 RED_INK = (0.85, 0.08, 0.18)
 PYQ_FILL = (1.00, 0.92, 0.94)
+PYQ_OUTLINE = (0.88, 0.11, 0.28)
 FLOWCHART_TEXT = (0.35, 0.08, 0.55)
 FLOWCHART_FILL = (0.97, 0.94, 1.00)
 MNEMONIC_TEXT = (0.75, 0.15, 0.10)
@@ -548,9 +559,18 @@ def render_legend_page_bytes(payload: dict) -> bytes:
         c.setFillColor(_rl_color(RED_INK))
         c.setFont("Helvetica-Bold", 8)
         c.drawString(55, ly(y + 1), "NEET 2024")
+        c.saveState()
+        c.setStrokeColor(_rl_color(PYQ_OUTLINE))
+        c.setLineWidth(1.0)
+        c.setDash(3, 2)
+        c.rect(114, ly(y + 5), 42, 16, stroke=1, fill=0)
+        c.restoreState()
+        c.setFillColor(_rl_color((0.35, 0.35, 0.35)))
+        c.setFont("Helvetica", 7.2)
+        c.drawString(118, ly(y + 1), "NCERT line")
         c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
         c.setFont("Helvetica", 10)
-        c.drawString(120, ly(y + 1), "Left-margin red badge: Line previously tested in NEET PYQs")
+        c.drawString(166, ly(y + 1), "Margin badge & rose dashed outline: NCERT line tested in NEET PYQs")
         y += 26
     if payload.get("enable_formulas", True):
         c.setStrokeColor(_rl_color(RED_INK))
@@ -652,6 +672,35 @@ def is_newer_version(remote_ver: str, local_ver: str) -> bool:
     ra.extend([0] * (n - len(ra)))
     la.extend([0] * (n - len(la)))
     return tuple(ra) > tuple(la)
+
+
+def _normalize_base_url(base_url: str, fallback: str = "") -> str:
+    """Normalize an AI provider base URL (auto-adding scheme if omitted) and validate host."""
+    raw = (base_url or "").strip() or (fallback or "").strip()
+    if not raw:
+        return ""
+    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", raw):
+        low = raw.lower()
+        scheme = "http://" if low.startswith(("localhost", "127.0.0.1", "0.0.0.0", "[::1]")) else "https://"
+        raw = scheme + raw
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(f"Invalid API Base URL: {base_url!r}. Example: https://api.openai.com/v1")
+    return raw.rstrip("/")
+
+
+def _format_network_error(exc: Exception, target_label: str = "server") -> str:
+    """Translate Winsock 11001 / DNS / URLError failures into clear, actionable messages."""
+    msg = str(exc or "").strip()
+    low = msg.lower()
+    if "11001" in msg or "getaddrinfo" in low or "nameresolutionerror" in low or "wsahost_not_found" in low:
+        return (
+            f"Network/DNS error (11001) reaching {target_label}: could not resolve server address. "
+            "Check your internet/Wi-Fi/DNS connection, or if using Custom AI verify the Base URL (e.g. http://localhost:11434/v1)."
+        )
+    if isinstance(exc, urllib.error.URLError) and getattr(exc, "reason", None) is not None:
+        return f"Connection error reaching {target_label}: {exc.reason}"
+    return msg or f"Connection error reaching {target_label}."
 
 
 def _fetch_json_url(url: str, timeout: int = 12) -> dict:
@@ -833,12 +882,13 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
             "error": f"Update check failed (HTTP {exc.code}).",
         }
     except Exception as exc:
+        target_name = f"github.com/{target}" if kind == "github" else target
         return {
             "ok": False,
             "current_version": local_ver,
             "latest_version": local_ver,
             "update_available": False,
-            "error": f"Unable to check updates right now: {exc}",
+            "error": _format_network_error(exc, target_name),
         }
 
 
@@ -1049,7 +1099,7 @@ def build_system_prompt(
         else f"NCERT {subject}"
     )
     pyq_rule = (
-        '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"). Set "" only if not PYQ-relevant.'
+        '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"), using the verbatim NCERT line/statement tested in that question so it is outlined accurately. Set "" only if not PYQ-relevant.'
         if enable_pyq
         else '3. Set "neet_pyq" to "" for all items.'
     )
@@ -1170,7 +1220,13 @@ def parse_ai_response(raw_text: str) -> dict:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            return json.loads(m.group(0))
+        raise
 
 
 def _token_key(token: str) -> str:
@@ -1298,6 +1354,50 @@ def union_rects(rects: list[PdfRect]) -> PdfRect:
     for r in rects[1:]:
         combined |= r
     return combined
+
+
+def _merge_line_rects(rects: list[PdfRect]) -> list[PdfRect]:
+    """Merge horizontally adjacent/overlapping phrase rects that share the same visual line."""
+    if not rects:
+        return []
+    ordered = sorted(rects, key=lambda r: (round((r.y0 + r.y1) * 0.5 / 5.0), r.x0))
+    merged: list[PdfRect] = []
+    for r in ordered:
+        mid_y = (r.y0 + r.y1) * 0.5
+        if merged:
+            prev = merged[-1]
+            prev_mid = (prev.y0 + prev.y1) * 0.5
+            tol = max(prev.height, r.height, 6.0) * 0.65
+            if abs(mid_y - prev_mid) <= tol:
+                merged[-1] = PdfRect(
+                    min(prev.x0, r.x0),
+                    min(prev.y0, r.y0),
+                    max(prev.x1, r.x1),
+                    max(prev.y1, r.y1),
+                )
+                continue
+        merged.append(PdfRect(r.x0, r.y0, r.x1, r.y1))
+    return merged
+
+
+def outline_rects_for_phrase(rects: list[PdfRect], pw: float, ph: float) -> list[list[float]]:
+    """Build tight normalized per-line outline rects framing exact NCERT question lines."""
+    if not rects or pw <= 0 or ph <= 0:
+        return []
+    out: list[list[float]] = []
+    for lr in _merge_line_rects(rects):
+        x0 = max(0.0, lr.x0 - 1.8)
+        y0 = max(0.0, lr.y0 - 1.2)
+        x1 = min(pw, lr.x1 + 1.8)
+        y1 = min(ph, lr.y1 + 1.2)
+        if x1 > x0 and y1 > y0:
+            out.append([
+                round(x0 / pw, 5),
+                round(y0 / ph, 5),
+                round(x1 / pw, 5),
+                round(y1 / ph, 5),
+            ])
+    return out
 
 
 def get_page_text_bounds(page) -> tuple[float, float]:
@@ -1682,11 +1782,19 @@ def _make_freetext_ap(
     return writer._add_object(ap), (x0, y0, x1, y1)
 
 
-def _make_square_ap(writer: PdfWriter, w: float, h: float, stroke_rgb: tuple[float, float, float], border_w: float):
+def _make_square_ap(
+    writer: PdfWriter,
+    w: float,
+    h: float,
+    stroke_rgb: tuple[float, float, float],
+    border_w: float,
+    dash: tuple[float, float] | None = None,
+):
     bw = max(0.5, border_w)
     inset = bw * 0.5
+    dash_cmd = f"[{dash[0]:.1f} {dash[1]:.1f}] 0 d " if dash else ""
     stream = (
-        f"q {stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG {bw:.2f} w "
+        f"q {stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG {bw:.2f} w {dash_cmd}"
         f"{inset:.2f} {inset:.2f} {max(0.5, w - bw):.2f} {max(0.5, h - bw):.2f} re S Q\n"
     )
     ap = DecodedStreamObject()
@@ -1885,7 +1993,9 @@ class HighlightAppAPI:
     # Config persistence (single local API key + 14 colours + topic coding mode)
     def _load_config(self) -> dict:
         cfg = {
+            "provider": "gemini",
             "api_key": os.environ.get("GEMINI_API_KEY", ""),
+            "api_base_url": "",
             "model_name": "gemini-3.5-flash-lite",
             "subject": "Auto (NCERT)",
             "color_mode": "hybrid",
@@ -1906,6 +2016,8 @@ class HighlightAppAPI:
             try:
                 saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
                 for k in (
+                    "provider",
+                    "api_base_url",
                     "subject",
                     "color_mode",
                     "opt_pyq_tags",
@@ -1919,6 +2031,8 @@ class HighlightAppAPI:
                 ):
                     if k in saved:
                         cfg[k] = saved[k]
+                if cfg["provider"] not in AI_PROVIDERS:
+                    cfg["provider"] = "gemini"
                 single_key = str(saved.get("api_key", "")).strip()
                 if not single_key and isinstance(saved.get("api_keys"), list) and saved["api_keys"]:
                     # Migrate legacy multi-key config down to a single key
@@ -1981,10 +2095,17 @@ class HighlightAppAPI:
             self._write_config(updates)
 
     def save_ai_settings(self, opts: dict) -> dict:
+        provider = str(opts.get("provider", "gemini")).strip().lower()
+        if provider not in AI_PROVIDERS:
+            provider = "gemini"
         active_key = str(opts.get("api_key", "")).strip()
-        model_name = str(opts.get("model_name", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
+        base_url = str(opts.get("api_base_url", "")).strip()
+        default_m = AI_PROVIDERS[provider]["default_model"]
+        model_name = str(opts.get("model_name", default_m)).strip() or default_m
         self._write_config({
+            "provider": provider,
             "api_key": active_key,
+            "api_base_url": base_url,
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
             "color_mode": str(opts.get("color_mode", "hybrid")),
@@ -1994,7 +2115,7 @@ class HighlightAppAPI:
             "opt_legend_page": bool(opts.get("add_legend", True)),
             "opt_cross_page_ctx": bool(opts.get("cross_page_ctx", True)),
         })
-        return {"ok": True, "has_key": bool(active_key)}
+        return {"ok": True, "has_key": bool(active_key), "provider": provider}
 
     def get_initial_state(self) -> dict:
         logo_uri = ""
@@ -2135,7 +2256,7 @@ class HighlightAppAPI:
 
             self._launch_self_replace(staged_exe, target_exe)
         except Exception as exc:
-            self._eval(f"onUpdateError({json.dumps(str(exc))})")
+            self._eval(f"onUpdateError({json.dumps(_format_network_error(exc, 'update server'))})")
 
     def install_update_from_file(self) -> dict:
         if self._window is None:
@@ -2526,6 +2647,7 @@ class HighlightAppAPI:
                     ch = max(1.0, float(cb.height))
                     page_hls = []
                     p_ann = {"formulas": [], "checks": [], "pyqs": [], "flowcharts": [], "textboxes": []}
+                    imp_pyq_lines: list[tuple[str, list[float]]] = []
                     annots_ref = r_page.get("/Annots")
                     if annots_ref:
                         for annot_obj in annots_ref.get_object():
@@ -2564,17 +2686,30 @@ class HighlightAppAPI:
                                             "id": f"imp_{hl_counter}",
                                             "colorHex": hex_col,
                                             "colorId": "custom",
+                                            "isImported": True,
                                             "rects": rects,
                                         })
                                         hl_counter += 1
                                 elif st == "/Square" and annot.get("/Rect"):
                                     rv = [float(x) for x in annot.get("/Rect")]
-                                    p_ann["formulas"].append([
+                                    sq_r = [
                                         round((min(rv[0], rv[2]) - cb_x0) / cw, 5),
                                         round((cb_y1 - max(rv[1], rv[3])) / ch, 5),
                                         round((max(rv[0], rv[2]) - cb_x0) / cw, 5),
                                         round((cb_y1 - min(rv[1], rv[3])) / ch, 5),
-                                    ])
+                                    ]
+                                    sq_contents = str(annot.get("/Contents", "")).strip()
+                                    bs_obj = annot.get("/BS")
+                                    is_dashed = False
+                                    try:
+                                        if bs_obj is not None:
+                                            is_dashed = str(bs_obj.get_object().get("/S", "")) == "/D"
+                                    except Exception:
+                                        pass
+                                    if "(NCERT line)" in sq_contents or is_dashed:
+                                        imp_pyq_lines.append((sq_contents, sq_r))
+                                    else:
+                                        p_ann["formulas"].append(sq_r)
                                 elif st == "/FreeText" and annot.get("/Rect"):
                                     rv = [float(x) for x in annot.get("/Rect")]
                                     txt = str(annot.get("/Contents", "")).strip()
@@ -2587,7 +2722,7 @@ class HighlightAppAPI:
                                         round((cb_y1 - min(rv[1], rv[3])) / ch, 5),
                                     ]
                                     if ("NEET" in txt.upper() or "AIPMT" in txt.upper()) and (nr[2] - nr[0]) <= 0.16:
-                                        p_ann["pyqs"].append({"rect": nr, "text": txt, "fontsize": 5.6})
+                                        p_ann["pyqs"].append({"rect": nr, "text": txt, "fontsize": 5.6, "lineRects": []})
                                     elif txt.startswith("[") or "->" in txt:
                                         p_ann["flowcharts"].append({"rect": nr, "text": txt, "noteType": "flowchart"})
                                     else:
@@ -2602,6 +2737,15 @@ class HighlightAppAPI:
                                         hl_counter += 1
                             except Exception:
                                 continue
+                    for sq_contents, sq_r in imp_pyq_lines:
+                        if p_ann["pyqs"]:
+                            lbl_guess = sq_contents.replace("(NCERT line)", "").strip()
+                            matches = [
+                                q for q in p_ann["pyqs"]
+                                if not lbl_guess or sanitize_ascii_pdf_text(q["text"]).replace("\n", " ") == lbl_guess
+                            ] or p_ann["pyqs"]
+                            best_q = min(matches, key=lambda q: abs(q["rect"][1] - sq_r[1]))
+                            best_q.setdefault("lineRects", []).append(sq_r)
                     if page_hls:
                         existing_highlights[str(idx)] = page_hls
                     if any(p_ann.values()):
@@ -2833,18 +2977,29 @@ class HighlightAppAPI:
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
         return f"data:image/png;base64,{b64}"
 
-    # Auto-Highlight Worker (single local Gemini API key)
+    # Auto-Highlight Worker (single local API key, multi-provider)
     def start_auto_highlight(self, opts: dict) -> dict:
         if self._worker and self._worker.is_alive():
             return {"error": "Auto-Highlight is already running."}
         if self._doc is None:
             return {"error": "Open an NCERT PDF first."}
 
+        provider = str(opts.get("provider", "gemini")).strip().lower()
+        if provider not in AI_PROVIDERS:
+            provider = "gemini"
         api_key = str(opts.get("api_key", "")).strip()
-        if not api_key:
-            return {"error": "Gemini API key is required."}
+        raw_base = str(opts.get("api_base_url", "")).strip()
+        try:
+            base_url = _normalize_base_url(raw_base, AI_PROVIDERS[provider]["base_url"]) if provider != "gemini" else ""
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if not api_key and provider != "custom":
+            return {"error": f"{AI_PROVIDERS[provider]['label']} API key is required."}
+        if provider == "custom" and not base_url:
+            return {"error": "Custom API Base URL is required."}
 
-        model_name = str(opts.get("model_name", "gemini-3.5-flash-lite")).strip() or "gemini-3.5-flash-lite"
+        default_m = AI_PROVIDERS[provider]["default_model"]
+        model_name = str(opts.get("model_name", default_m)).strip() or default_m
         swatches = opts.get("swatches") or []
         if not swatches:
             return {"error": "No highlight colours configured."}
@@ -2861,7 +3016,9 @@ class HighlightAppAPI:
             return {"error": str(exc)}
 
         run_opts = {
+            "provider": provider,
             "api_key": api_key,
+            "api_base_url": base_url,
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
             "color_mode": str(opts.get("color_mode", "hybrid")),
@@ -2875,7 +3032,9 @@ class HighlightAppAPI:
             "run_token": run_token,
         }
         self._write_config({
+            "provider": provider,
             "api_key": api_key,
+            "api_base_url": str(opts.get("api_base_url", "")).strip(),
             "model_name": model_name,
             "subject": run_opts["subject"],
             "color_mode": run_opts["color_mode"],
@@ -2898,30 +3057,120 @@ class HighlightAppAPI:
     def stop_auto_highlight(self) -> None:
         self._stop_event.set()
 
-    def _call_gemini(self, client: genai.Client, model_name: str, sys_prompt: str, user_prompt: str) -> dict:
+    @staticmethod
+    def _http_post_json(url: str, headers: dict, payload: dict, timeout: int = 75) -> dict:
+        body = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+        host = urllib.parse.urlparse(url).netloc or url
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")[:320]
+            raise RuntimeError(f"HTTP {exc.code}: {err_body}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(_format_network_error(exc, host)) from exc
+
+    def _call_openai_compatible(
+        self, base_url: str, api_key: str, model_name: str, sys_prompt: str, user_prompt: str
+    ) -> dict:
+        clean_base = base_url.rstrip("/")
+        url = clean_base if clean_base.endswith("/chat/completions") else f"{clean_base}/chat/completions"
+        headers = {"Content-Type": "application/json", "User-Agent": "SpectraStudy/2.0"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        payload = {
+            "model": model_name,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "response_format": {"type": "json_object"},
+        }
+        try:
+            data = self._http_post_json(url, headers, payload)
+        except RuntimeError as exc:
+            if "HTTP 400" in str(exc) and "response_format" in str(exc).lower():
+                payload.pop("response_format", None)
+                data = self._http_post_json(url, headers, payload)
+            else:
+                raise
+        msg_content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "")
+        if isinstance(msg_content, list):
+            msg_content = "".join(
+                str(part.get("text", "")) for part in msg_content if isinstance(part, dict)
+            )
+        return parse_ai_response(str(msg_content))
+
+    def _call_anthropic(
+        self, base_url: str, api_key: str, model_name: str, sys_prompt: str, user_prompt: str
+    ) -> dict:
+        clean_base = base_url.rstrip("/")
+        url = clean_base if clean_base.endswith("/messages") else f"{clean_base}/messages"
+        headers = {
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "SpectraStudy/2.0",
+        }
+        payload = {
+            "model": model_name,
+            "max_tokens": 4096,
+            "temperature": 0.2,
+            "system": sys_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        data = self._http_post_json(url, headers, payload)
+        blocks = data.get("content") or []
+        text = "".join(
+            str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type") == "text"
+        )
+        return parse_ai_response(text)
+
+    def _call_ai(
+        self,
+        gemini_client: genai.Client | None,
+        run_opts: dict,
+        sys_prompt: str,
+        user_prompt: str,
+    ) -> dict:
+        provider = run_opts.get("provider", "gemini")
+        model_name = run_opts["model_name"]
+        api_key = run_opts["api_key"]
+        base_url = run_opts.get("api_base_url") or AI_PROVIDERS.get(provider, {}).get("base_url", "")
         last_err = None
         for attempt in range(3):
             if self._stop_event.is_set():
                 return {}
             try:
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=sys_prompt,
-                        response_mime_type="application/json",
-                        response_schema=PageAnnotations,
-                        temperature=0.2,
-                    ),
-                )
-                return parse_ai_response(resp.text)
+                if provider == "gemini":
+                    resp = gemini_client.models.generate_content(
+                        model=model_name,
+                        contents=user_prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=sys_prompt,
+                            response_mime_type="application/json",
+                            response_schema=PageAnnotations,
+                            temperature=0.2,
+                        ),
+                    )
+                    return parse_ai_response(resp.text)
+                if provider == "anthropic":
+                    return self._call_anthropic(base_url, api_key, model_name, sys_prompt, user_prompt)
+                return self._call_openai_compatible(base_url, api_key, model_name, sys_prompt, user_prompt)
             except Exception as exc:
                 last_err = exc
                 err_s = str(exc)
+                low_s = err_s.lower()
                 if "404" in err_s or "NOT_FOUND" in err_s:
                     raise RuntimeError(f"Model '{model_name}' not found (404).") from exc
+                if "11001" in err_s or "getaddrinfo" in low_s or "nameresolutionerror" in low_s:
+                    host_lbl = urllib.parse.urlparse(base_url).netloc if base_url else AI_PROVIDERS.get(provider, {}).get("label", "AI server")
+                    if attempt >= 1:
+                        raise RuntimeError(_format_network_error(exc, host_lbl)) from exc
                 if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s or "401" in err_s or "403" in err_s:
-                    if "per day" in err_s.lower() or "401" in err_s or "403" in err_s or attempt == 1:
+                    if "per day" in low_s or "401" in err_s or "403" in err_s or attempt == 1:
                         raise
                 wait_s = 2 * (attempt + 1)
                 for _ in range(wait_s * 2):
@@ -2934,7 +3183,8 @@ class HighlightAppAPI:
         run_doc_id = run_opts.get("run_doc_id", "")
         run_token = run_opts.get("run_token", -1)
         try:
-            client = genai.Client(api_key=run_opts["api_key"])
+            provider = run_opts.get("provider", "gemini")
+            gemini_client = genai.Client(api_key=run_opts["api_key"]) if provider == "gemini" else None
             swatches = run_opts["swatches"]
             color_mode = run_opts.get("color_mode", "hybrid")
             topic_color_map: dict[str, dict] = {}
@@ -2977,7 +3227,7 @@ class HighlightAppAPI:
                 ctx_hdr = f"Previous page topic: {rolling_context}\n\n" if (run_opts["cross_page_ctx"] and rolling_context) else ""
                 user_prompt = f"{ctx_hdr}Analyze and annotate NCERT Page {idx + 1}:\n\n{text}"
 
-                data = self._call_gemini(client, run_opts["model_name"], sys_prompt, user_prompt)
+                data = self._call_ai(gemini_client, run_opts, sys_prompt, user_prompt)
 
                 if self._stop_event.is_set() or data is None:
                     break
@@ -3062,6 +3312,7 @@ class HighlightAppAPI:
                                         ],
                                         "text": wrapped_tag,
                                         "fontsize": fontsize,
+                                        "lineRects": outline_rects_for_phrase(rects, pw, ph),
                                     })
 
                         if run_opts["enable_flowcharts"]:
@@ -3288,6 +3539,31 @@ class HighlightAppAPI:
                     tag[NameObject("/Subj")] = TextStringObject("SpectraStudy")
                     tag[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_pyq})
                     writer.add_annotation(page_number=dst_idx, annotation=tag)
+
+                    for lr in (p.get("lineRects") or []):
+                        if not isinstance(lr, (list, tuple)) or len(lr) < 4:
+                            continue
+                        ox0, oy0 = cb_x0 + lr[0] * cw, cb_y1 - lr[3] * ch
+                        ox1, oy1 = cb_x0 + lr[2] * cw, cb_y1 - lr[1] * ch
+                        if ox1 <= ox0 or oy1 <= oy0:
+                            continue
+                        outline_box = Rectangle(
+                            rect=RectangleObject((ox0, oy0, ox1, oy1)),
+                            border_color=_hex_no_hash(rgb01_to_hex(PYQ_OUTLINE)),
+                        )
+                        outline_box[NameObject("/BS")] = DictionaryObject({
+                            NameObject("/W"): FloatObject(1.15),
+                            NameObject("/S"): NameObject("/D"),
+                            NameObject("/D"): ArrayObject([NumberObject(3), NumberObject(2)]),
+                        })
+                        outline_box[NameObject("/Contents")] = TextStringObject(f"{txt_p} (NCERT line)")
+                        outline_box[NameObject("/F")] = NumberObject(4)
+                        outline_box[NameObject("/Subj")] = TextStringObject("SpectraStudy")
+                        ap_pyq_line = _make_square_ap(
+                            writer, ox1 - ox0, oy1 - oy0, PYQ_OUTLINE, 1.15, dash=(3.0, 2.0)
+                        )
+                        outline_box[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_pyq_line})
+                        writer.add_annotation(page_number=dst_idx, annotation=outline_box)
 
                 for f in page_a.get("flowcharts", []):
                     fr = f["rect"]

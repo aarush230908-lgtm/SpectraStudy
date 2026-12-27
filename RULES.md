@@ -9,13 +9,13 @@ Welcome to **SpectraStudy**. Please read these rules and important disclaimers b
 - **Non-Affiliation:** SpectraStudy is an independent study PDF tool and is **not** affiliated with, endorsed by, or sponsored by any exam board or publisher (including NCERT or NTA).
 - **Respect Content Rights:** Only open and annotate PDF files you own or are permitted to use.
 
-## 2. Single Local Gemini API Key & Google Terms
-- **One Key Per User:** SpectraStudy stores **only one (1) Gemini API key** at a time. Each user must use their own key from Google AI Studio and must not share it publicly.
+## 2. Single Local AI API Key & Provider Terms
+- **One Key At a Time:** SpectraStudy stores **only one (1) API key** at a time (no multi-key vault or automatic key rotation). You can switch between supported AI providers (**Google Gemini**, **OpenAI**, **Anthropic Claude**, **Groq**, **OpenRouter**, or **Custom / Local OpenAI-Compatible** endpoints) and replace your key whenever you want.
 - **Stored Locally on Your PC Only:** Your API key is saved locally in plaintext JSON at `%USERPROFILE%\.spectrastudy_config.json`. It is never sent to the developer or uploaded to GitHub. Keep your PC/profile private.
-- **Follow Google Terms & Age Requirements:** When using AI Auto-Highlight, you must follow Google's Gemini API Terms of Service, quota limits, and applicable age requirements (typically **18+** or with parental/guardian consent as required).
+- **Follow Provider Terms & Age Requirements:** When using AI Auto-Highlight, you must follow your chosen AI provider's Terms of Service, quota limits, and applicable age requirements (typically **18+** or with parental/guardian consent as required).
 
 ## 3. AI Accuracy Disclaimer (AI Can Make Mistakes)
-- **Automated Suggestions Only:** Gemini AI highlights, topic tags, **PYQ margin badges**, formula boxes, flowcharts, and mnemonics **can be inaccurate, incomplete, or miss important lines**.
+- **Automated Suggestions Only:** AI highlights, topic tags, **PYQ margin badges & NCERT-line outlines**, formula boxes, flowcharts, and mnemonics **can be inaccurate, incomplete, or miss important lines**.
 - **Always Verify:** Cross-check every formula, fact, exception, and exam year against your official textbook and exam papers.
 - **Provided "As Is":** This application is provided "as is" without warranty of any kind.
 
@@ -25,7 +25,7 @@ Welcome to **SpectraStudy**. Please read these rules and important disclaimers b
   - `%USERPROFILE%\.spectrastudy_config.json`
 - **What Gets Sent Online:**
   - **Nothing** is sent online during manual reading, highlighting, Text Box editing, or PDF export.
-  - **Only** the text of pages you choose is sent directly from your PC to Google's Gemini API when you click **Auto-Highlight**.
+  - **Only** the text of pages you choose is sent directly from your PC to your chosen AI provider endpoint when you click **Auto-Highlight**.
   - If auto-update checking is enabled, the app checks GitHub Releases for newer versions.
 
 ## 5. Open-Source Engine
