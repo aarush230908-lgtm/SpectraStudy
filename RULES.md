@@ -24,8 +24,8 @@ Welcome to **SpectraStudy**. Please read these rules and important disclaimers b
   - `%USERPROFILE%\.spectrastudy_library`
   - `%USERPROFILE%\.spectrastudy_config.json`
 - **What Gets Sent Online:**
-  - **Nothing** is sent online during manual reading, highlighting, Text Box editing, or PDF export.
-  - **Only** the text of pages you choose is sent directly from your PC to your chosen AI provider endpoint when you click **Auto-Highlight**.
+  - **Nothing** is sent online during manual reading, highlighting, Pen/Underline/Strikethrough markup, page reordering, Revision Sheet PDF export, Interactive HTML export, or annotated PDF export.
+  - **Only** a tiny test prompt (when clicking **Test Key**) or the text of pages you choose (when clicking **Auto-Highlight**) is sent directly from your PC to your chosen AI provider endpoint.
   - If auto-update checking is enabled, the app checks GitHub Releases for newer versions.
 
 ## 5. Open-Source Engine

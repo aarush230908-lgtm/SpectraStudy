@@ -565,7 +565,7 @@
     .sidebar-tabs {
       display: flex;
       gap: 3px;
-      padding: 8px 8px 6px;
+      padding: 8px 6px 6px;
       border-bottom: 1px solid var(--chrome-border);
       flex-shrink: 0;
       min-width: var(--left-w);
@@ -573,13 +573,15 @@
     .seg-tab {
       flex: 1;
       height: 27px;
+      padding: 0 3px;
       border-radius: 7px;
       border: 1px solid transparent;
       background: transparent;
       color: var(--text-secondary);
       font-family: inherit;
-      font-size: 11.5px;
+      font-size: 10.6px;
       font-weight: 600;
+      white-space: nowrap;
       cursor: pointer;
       transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
     }
@@ -606,6 +608,86 @@
     .left-pane.active {
       display: flex;
     }
+    .clear-section-lbl {
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+    .clear-stats-card {
+      background: var(--chrome-surface);
+      border: 1px solid var(--chrome-border);
+      border-radius: 9px;
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .clear-stat-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .clear-stat-val {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      background: var(--chrome-hover);
+      border-radius: 999px;
+      padding: 1px 6px;
+      font-size: 10.5px;
+    }
+    .clear-action-btn {
+      width: 100%;
+      justify-content: flex-start;
+      height: 30px;
+      font-size: 11.2px;
+      padding: 0 9px;
+      text-align: left;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .clear-action-btn.clear-danger {
+      color: #dc2626;
+      border-color: rgba(239, 68, 68, 0.35);
+      background: rgba(254, 242, 242, 0.9);
+    }
+    .clear-action-btn.clear-danger:hover:not(:disabled) {
+      background: #fee2e2;
+      border-color: rgba(220, 38, 38, 0.55);
+    }
+    .clear-action-btn.clear-fix-btn {
+      color: var(--accent-text);
+      border-color: var(--accent-border);
+      background: var(--accent-soft);
+      font-weight: 700;
+    }
+    .clear-action-btn.clear-fix-btn:hover:not(:disabled) {
+      filter: brightness(0.96);
+    }
+    .clear-hint {
+      font-size: 10.5px;
+      line-height: 1.35;
+      color: var(--text-muted);
+    }
+    .clear-result-note {
+      font-size: 10.8px;
+      line-height: 1.35;
+      color: var(--text-secondary);
+      background: var(--chrome-surface);
+      border: 1px solid var(--chrome-border);
+      border-radius: 8px;
+      padding: 6px 8px;
+      display: none;
+    }
+    .clear-result-note.visible {
+      display: block;
+    }
     .thumb-card {
       display: flex;
       flex-direction: column;
@@ -623,6 +705,55 @@
     .thumb-card.active {
       background: var(--accent-soft);
       border-color: var(--accent);
+    }
+    .thumb-card.dragging {
+      opacity: 0.45;
+    }
+    .thumb-card.drop-before {
+      border-top: 2.5px solid var(--accent);
+    }
+    .thumb-card.drop-after {
+      border-bottom: 2.5px solid var(--accent);
+    }
+    .thumb-meta {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .thumb-mv-group {
+      display: inline-flex;
+      gap: 2px;
+      opacity: 0;
+      transition: opacity 110ms ease;
+    }
+    .thumb-card:hover .thumb-mv-group,
+    .thumb-card.active .thumb-mv-group {
+      opacity: 1;
+    }
+    .thumb-mv-btn {
+      width: 18px;
+      height: 16px;
+      border-radius: 4px;
+      border: 1px solid var(--chrome-border);
+      background: var(--chrome-surface);
+      color: var(--text-secondary);
+      font-size: 9px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+    }
+    .thumb-mv-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent-text);
+    }
+    .thumb-mv-btn:disabled {
+      opacity: 0.3;
+      cursor: default;
     }
     .thumb-frame {
       width: 100%;
@@ -1053,6 +1184,109 @@
     }
     .hl-rect.hidden-cat {
       display: none !important;
+    }
+    body.anims-on .hl-rect.anim-in {
+      transform-origin: left center;
+      animation: markerSweep 0.52s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes markerSweep {
+      from { transform: scaleX(0); opacity: 0; }
+      to { transform: scaleX(1); opacity: var(--hl-opacity); }
+    }
+    body.anims-on .pyq-line-outline.is-active {
+      animation: pyqPulse 1.05s ease-in-out infinite;
+    }
+    @keyframes pyqPulse {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22); }
+      50% { box-shadow: 0 0 0 4.5px rgba(225, 29, 72, 0.36); }
+    }
+    body.anims-on .margin-card.anim-in,
+    body.anims-on .formula-rect.anim-in {
+      animation: cardPopIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @keyframes cardPopIn {
+      from { opacity: 0; transform: translateY(4px) scale(0.97); }
+      to { opacity: 1; transform: none; }
+    }
+    .pdf-page.mode-pen { cursor: crosshair; }
+    .pdf-page.mode-underline, .pdf-page.mode-strike { cursor: text; }
+    .underline-bar {
+      position: absolute;
+      border-bottom: 2px solid #dc2626;
+      pointer-events: none;
+    }
+    .strike-bar {
+      position: absolute;
+      display: flex;
+      align-items: center;
+      pointer-events: none;
+    }
+    .strike-bar::after {
+      content: "";
+      display: block;
+      width: 100%;
+      height: 2px;
+      background: currentColor;
+    }
+    .pdf-page.mode-eraser .underline-bar,
+    .pdf-page.mode-eraser .strike-bar {
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    svg.ink-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      overflow: visible;
+    }
+    .pdf-page.mode-eraser svg.ink-layer polyline {
+      pointer-events: stroke;
+      cursor: pointer;
+    }
+    .api-test-status {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 8px;
+      border-radius: 7px;
+      display: none;
+      border: 1px solid transparent;
+    }
+    .api-test-status.ok {
+      display: block;
+      background: #ecfdf5;
+      color: #065f46;
+      border-color: #a7f3d0;
+    }
+    .api-test-status.err {
+      display: block;
+      background: #fef2f2;
+      color: #991b1b;
+      border-color: #fecaca;
+    }
+    .api-test-status.busy {
+      display: block;
+      background: var(--chrome-hover);
+      color: var(--text-secondary);
+      border-color: var(--chrome-border);
+    }
+    .anim-toggle-btn {
+      height: 24px;
+      padding: 0 6px;
+      font-size: 10px;
+      font-weight: 700;
+      border-radius: 6px;
+      border: 1px solid var(--chrome-border);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .anim-toggle-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
     }
     .annot-layer {
       z-index: 4;
@@ -2110,12 +2344,46 @@
         <div class="sidebar-tabs">
           <button class="seg-tab active" id="tabThumbsBtn" type="button">Thumbnails</button>
           <button class="seg-tab" id="tabOutlineBtn" type="button">Outline</button>
+          <button class="seg-tab" id="tabAiClearBtn" type="button">AI Clear</button>
         </div>
         <div class="left-pane active" id="thumbsPane">
           <div class="sidebar-empty">Open a PDF to view page thumbnails.</div>
         </div>
         <div class="left-pane" id="outlinePane">
           <div class="sidebar-empty">No PDF open.</div>
+        </div>
+        <div class="left-pane" id="aiClearPane">
+          <div class="clear-section-lbl">Scope</div>
+          <div class="seg-row" id="aiClearScopeRow">
+            <button class="seg-choice active" data-scope="all" type="button">All Pages</button>
+            <button class="seg-choice" data-scope="page" type="button">This Page</button>
+          </div>
+
+          <div class="clear-stats-card" id="aiClearStats">
+            <div class="clear-stat-row"><span>AI Highlights</span><span class="clear-stat-val" id="stAiHl">0</span></div>
+            <div class="clear-stat-row"><span>Imported Highlights</span><span class="clear-stat-val" id="stImpHl">0</span></div>
+            <div class="clear-stat-row"><span>Manual Highlights</span><span class="clear-stat-val" id="stManHl">0</span></div>
+            <div class="clear-stat-row"><span>PYQ Tags &amp; Outlines</span><span class="clear-stat-val" id="stPyq">0</span></div>
+            <div class="clear-stat-row"><span>Formula / Flow Boxes</span><span class="clear-stat-val" id="stBoxes">0</span></div>
+            <div class="clear-stat-row"><span>Text Boxes (kept)</span><span class="clear-stat-val" id="stTextBoxes">0</span></div>
+          </div>
+
+          <label class="opt-check" style="font-size:10.8px;color:var(--text-secondary);">
+            <input id="chkIncludeImportedHl" type="checkbox" checked /> Include imported PDF highlights
+          </label>
+
+          <div class="clear-section-lbl">Remove AI &amp; Boxes</div>
+          <button class="btn clear-action-btn clear-danger" id="clearAllAiAndBoxesBtn" type="button" disabled>Clear AI + PYQ &amp; Boxes</button>
+          <button class="btn clear-action-btn" id="clearAiHlBtn" type="button" disabled>Remove AI Highlights Only</button>
+          <button class="btn clear-action-btn" id="clearPyqBoxesBtn" type="button" disabled>Remove PYQ Tags &amp; Boxes</button>
+          <button class="btn clear-action-btn" id="clearFormulaFlowBtn" type="button" disabled>Remove Formula &amp; Flow Boxes</button>
+          <button class="btn clear-action-btn" id="clearAllHighlightsBtn" type="button" style="color:#b91c1c;" disabled>Remove All Highlights (incl. Manual)</button>
+
+          <div class="pop-divider" style="margin:2px 0;"></div>
+          <div class="clear-section-lbl">Repair Glitches</div>
+          <button class="btn clear-action-btn clear-fix-btn" id="fixHighlightsBtn" type="button" disabled>Fix All Highlights &amp; Layers</button>
+          <div class="clear-hint">Fixes invalid/drifted rects, merges duplicate stacked highlights, syncs colors, unhides hidden categories &amp; refreshes PDF layers. Undo with Ctrl+Z.</div>
+          <div class="clear-result-note" id="aiClearResult"></div>
         </div>
         <div class="sidebar-footer">
           <button class="btn btn-ghost" id="managePagesBtn" type="button" style="height:26px;font-size:11px;padding:0 7px;" disabled>+ Pages</button>
@@ -2179,7 +2447,12 @@
               <button class="mode-btn active" id="modeHighlightBtn" type="button" title="Manual highlight with selected category">Highlight</button>
               <button class="mode-btn" id="modeTopicAutoBtn" type="button" title="Auto-pick category color by text">Auto</button>
               <button class="mode-btn" id="modeTextBoxBtn" type="button" title="Click on page to add editable Text Box">Text</button>
-              <button class="mode-btn" id="modeEraserBtn" type="button" title="Click highlight to erase">Erase</button>
+              <button class="mode-btn" id="modeEraserBtn" type="button" title="Click highlight, ink, or markup to erase">Erase</button>
+            </div>
+            <div class="mode-seg">
+              <button class="mode-btn" id="modePenBtn" type="button" title="Freehand Pen (uses active category color)">Pen</button>
+              <button class="mode-btn" id="modeUnderlineBtn" type="button" title="Drag across text to Underline">Underline</button>
+              <button class="mode-btn" id="modeStrikeBtn" type="button" title="Drag across text to Strikethrough">Strike</button>
             </div>
             <div class="insp-util-row">
               <button class="btn btn-icon" id="undoBtn" type="button" title="Undo (Ctrl+Z)" disabled>
@@ -2189,10 +2462,11 @@
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
               </button>
               <div class="opacity-wrap">
-                <span>Opacity</span>
+                <span>Opac</span>
                 <input id="opacitySlider" type="range" min="12" max="80" value="38" />
                 <span id="opacityVal" style="width:28px;text-align:right;color:var(--text-primary);">38%</span>
               </div>
+              <button class="anim-toggle-btn active" id="animToggleBtn" type="button" title="Toggle In-App PDF Animations">Anim</button>
             </div>
           </div>
 
@@ -2257,6 +2531,12 @@
     </button>
     <button class="pop-menu-btn" id="menuExportBtn" type="button" disabled>
       <span>Export Annotated PDF...</span>
+    </button>
+    <button class="pop-menu-btn" id="menuRevisionSheetBtn" type="button" disabled>
+      <span>Export Revision Sheet (PDF)...</span>
+    </button>
+    <button class="pop-menu-btn" id="menuInteractiveHtmlBtn" type="button" disabled>
+      <span>Export Interactive HTML...</span>
     </button>
     <button class="pop-menu-btn" id="menuShelfBtn" type="button">
       <span>View All Study Books</span>
@@ -2371,7 +2651,9 @@
       <label class="opt-check"><input id="optLegend" type="checkbox" checked /> Export Legend Page</label>
       <label class="opt-check"><input id="optContext" type="checkbox" checked /> Cross-Page Context</label>
     </div>
-    <div style="display:flex;justify-content:flex-end;gap:7px;">
+    <div class="api-test-status" id="apiTestStatus"></div>
+    <div style="display:flex;justify-content:flex-end;gap:6px;">
+      <button class="btn" id="testAiConnBtn" type="button" style="margin-right:auto;">Test Key</button>
       <button class="btn" id="saveApiOnlyBtn" type="button">Save Settings</button>
       <button class="btn btn-accent" id="confirmAutoBtn" type="button">Start Auto-Highlight</button>
     </div>
@@ -2639,6 +2921,8 @@
       searchIdx: -1,
       editingLabelIdx: -1,
       activeHlPop: null,
+      aiClearScope: "all",
+      animationsEnabled: true,
     };
 
     const BASE_PAGE_WIDTH = 740;
@@ -2918,6 +3202,8 @@
       if (typeof cfg.opt_legend_page === "boolean") document.getElementById("optLegend").checked = cfg.opt_legend_page;
       if (typeof cfg.opt_cross_page_ctx === "boolean") document.getElementById("optContext").checked = cfg.opt_cross_page_ctx;
       if (typeof cfg.opacity === "number") state.opacity = clamp(cfg.opacity, 0.12, 0.8);
+      if (typeof cfg.animations_enabled === "boolean") state.animationsEnabled = cfg.animations_enabled;
+      applyAnimationsPref(false);
 
       if (cfg.theme && typeof cfg.theme === "object") {
         state.theme = { ...DEFAULT_THEME, ...cfg.theme };
@@ -2977,6 +3263,7 @@
         if (!window.pywebview || !window.pywebview.api) return;
         window.pywebview.api.save_ui_prefs({
           opacity: state.opacity,
+          animations_enabled: state.animationsEnabled,
           swatches: state.swatches,
           hidden_categories: Array.from(state.hiddenCats),
           theme: state.theme,
@@ -3221,7 +3508,10 @@
       for (const id of [
         "prevPageBtn", "nextPageBtn", "pageInput", "zoomOutBtn", "zoomInBtn",
         "fitWidthBtn", "findBtn", "autoHighlightBtn", "managePagesBtn",
-        "saveInAppBtn", "exportPdfBtn", "menuSaveAppBtn", "menuExportBtn"
+        "saveInAppBtn", "exportPdfBtn", "menuSaveAppBtn", "menuExportBtn",
+        "menuRevisionSheetBtn", "menuInteractiveHtmlBtn",
+        "clearAllAiAndBoxesBtn", "clearAiHlBtn", "clearPyqBoxesBtn",
+        "clearFormulaFlowBtn", "clearAllHighlightsBtn", "fixHighlightsBtn"
       ]) {
         const el = document.getElementById(id);
         if (el) el.disabled = !on;
@@ -3436,13 +3726,62 @@
         }
       }, { root: pane, rootMargin: "220px 0px" });
 
+      let _dragThumbIdx = -1;
       for (let i = 0; i < state.totalPages; i++) {
         const card = document.createElement("div");
         card.className = "thumb-card" + (i === state.currentPage - 1 ? " active" : "");
         card.id = `thumb-card-${i}`;
         card.dataset.pageIdx = String(i);
-        card.innerHTML = `<div class="thumb-frame"><img alt="" /></div><span class="thumb-num">${i + 1}</span>`;
-        card.onclick = () => goToPage(i + 1, false);
+        card.draggable = true;
+        card.innerHTML = `
+          <div class="thumb-frame"><img alt="" /></div>
+          <div class="thumb-meta">
+            <span class="thumb-num">${i + 1}</span>
+            <span class="thumb-mv-group">
+              <button class="thumb-mv-btn" data-dir="-1" type="button" title="Move page up" ${i === 0 ? "disabled" : ""}>&#x25B2;</button>
+              <button class="thumb-mv-btn" data-dir="1" type="button" title="Move page down" ${i === state.totalPages - 1 ? "disabled" : ""}>&#x25BC;</button>
+            </span>
+          </div>
+        `;
+        card.onclick = (e) => {
+          if (e.target.closest(".thumb-mv-btn")) return;
+          goToPage(i + 1, false);
+        };
+        card.querySelectorAll(".thumb-mv-btn").forEach(btn => {
+          btn.onclick = (e) => {
+            e.stopPropagation();
+            const dir = Number(btn.dataset.dir);
+            reorderPages(i, i + dir);
+          };
+        });
+        card.ondragstart = (e) => {
+          _dragThumbIdx = i;
+          card.classList.add("dragging");
+          if (e.dataTransfer) { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(i)); }
+        };
+        card.ondragend = () => {
+          _dragThumbIdx = -1;
+          pane.querySelectorAll(".thumb-card").forEach(el => el.classList.remove("dragging", "drop-before", "drop-after"));
+        };
+        card.ondragover = (e) => {
+          e.preventDefault();
+          const r = card.getBoundingClientRect();
+          const before = (e.clientY - r.top) < r.height * 0.5;
+          card.classList.toggle("drop-before", before);
+          card.classList.toggle("drop-after", !before);
+        };
+        card.ondragleave = () => card.classList.remove("drop-before", "drop-after");
+        card.ondrop = (e) => {
+          e.preventDefault();
+          const r = card.getBoundingClientRect();
+          const before = (e.clientY - r.top) < r.height * 0.5;
+          card.classList.remove("drop-before", "drop-after");
+          const fromIdx = _dragThumbIdx >= 0 ? _dragThumbIdx : Number(e.dataTransfer?.getData("text/plain"));
+          if (!Number.isInteger(fromIdx) || fromIdx === i) return;
+          let targetIdx = before ? i : i + 1;
+          if (fromIdx < targetIdx) targetIdx -= 1;
+          reorderPages(fromIdx, targetIdx);
+        };
         pane.appendChild(card);
         thumbObserver.observe(card);
       }
@@ -3839,13 +4178,22 @@
           addTextBoxItem(pageIdx, [x0, y0, Math.min(0.96, x0 + 0.28), Math.min(0.96, y0 + 0.085)], true);
           return;
         }
+        if (state.toolMode === "pen") {
+          const sw = state.swatches[state.activeSwatchIdx] || state.swatches[0];
+          _activeDrag = { type: "pen", pg, pageIdx, colorHex: sw.hex, pts: [[round5(x0), round5(y0)]] };
+          return;
+        }
+        if (state.toolMode === "underline" || state.toolMode === "strike") {
+          _activeDrag = { type: state.toolMode, pg, pageIdx, x0, y0, x1: x0, y1: y0 };
+          return;
+        }
         _activeDrag = { type: "highlight", pg, pageIdx, x0, y0, x1: x0, y1: y0 };
       });
     }
 
     window.addEventListener("mousemove", (e) => {
       if (!_activeDrag) return;
-      if (_activeDrag.type === "highlight") {
+      if (_activeDrag.type === "highlight" || _activeDrag.type === "underline" || _activeDrag.type === "strike") {
         const rect = _activeDrag.pg.getBoundingClientRect();
         _activeDrag.x1 = clamp((e.clientX - rect.left) / rect.width, 0, 1);
         _activeDrag.y1 = clamp((e.clientY - rect.top) / rect.height, 0, 1);
@@ -3855,7 +4203,24 @@
         const ly = Math.min(_activeDrag.y0, _activeDrag.y1);
         const lw = Math.abs(_activeDrag.x1 - _activeDrag.x0);
         const lh = Math.abs(_activeDrag.y1 - _activeDrag.y0);
-        layer.innerHTML = `<div class="drag-preview-rect" style="left:${lx * 100}%;top:${ly * 100}%;width:${lw * 100}%;height:${lh * 100}%;background:${sw.hex};"></div>`;
+        if (_activeDrag.type === "underline") {
+          layer.innerHTML = `<div class="underline-bar" style="left:${lx * 100}%;top:${ly * 100}%;width:${lw * 100}%;height:${Math.max(lh, 0.015) * 100}%;border-color:${sw.hex};"></div>`;
+        } else if (_activeDrag.type === "strike") {
+          layer.innerHTML = `<div class="strike-bar" style="left:${lx * 100}%;top:${ly * 100}%;width:${lw * 100}%;height:${Math.max(lh, 0.015) * 100}%;color:${sw.hex};"></div>`;
+        } else {
+          layer.innerHTML = `<div class="drag-preview-rect" style="left:${lx * 100}%;top:${ly * 100}%;width:${lw * 100}%;height:${lh * 100}%;background:${sw.hex};"></div>`;
+        }
+      } else if (_activeDrag.type === "pen") {
+        const rect = _activeDrag.pg.getBoundingClientRect();
+        const nx = round5(clamp((e.clientX - rect.left) / rect.width, 0, 1));
+        const ny = round5(clamp((e.clientY - rect.top) / rect.height, 0, 1));
+        const prev = _activeDrag.pts[_activeDrag.pts.length - 1];
+        if (Math.hypot(nx - prev[0], ny - prev[1]) >= 0.002) {
+          _activeDrag.pts.push([nx, ny]);
+          const ptStr = _activeDrag.pts.map(p => `${p[0] * 100},${p[1] * 100}`).join(" ");
+          _activeDrag.pg.querySelector(".drag-layer").innerHTML =
+            `<svg class="ink-layer" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline fill="none" stroke="${_activeDrag.colorHex}" stroke-width="0.34" stroke-linecap="round" stroke-linejoin="round" points="${ptStr}"/></svg>`;
+        }
       } else if (_activeDrag.type === "flowchart") {
         const rect = _activeDrag.pg.getBoundingClientRect();
         const dx = (e.clientX - _activeDrag.startX) / rect.width;
@@ -3888,6 +4253,38 @@
           : (state.swatches[state.activeSwatchIdx] || state.swatches[0]);
         const item = { id: `hl_${state.nextId++}`, colorHex: sw.hex, colorId: sw.id, rects };
         addHighlightItem(d.pageIdx, item, true);
+      } else if (d.type === "underline" || d.type === "strike") {
+        d.pg.querySelector(".drag-layer").innerHTML = "";
+        const dx = Math.abs(d.x1 - d.x0), dy = Math.abs(d.y1 - d.y0);
+        if (dx < 0.01 && dy < 0.008) return;
+        const words = state.pageData[d.pageIdx]?.words || [];
+        let { rects } = findSelectedWordsAndRects(words, d.x0, d.y0, d.x1, d.y1);
+        if (!rects.length) {
+          rects = [[Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1)]];
+        }
+        const sw = state.swatches[state.activeSwatchIdx] || state.swatches[0];
+        const key = d.type === "strike" ? "strikethroughs" : "underlines";
+        if (!state.annots[d.pageIdx]) state.annots[d.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[d.pageIdx][key])) state.annots[d.pageIdx][key] = [];
+        const mk = { id: `mk_${state.nextId++}`, colorHex: sw.hex, rects };
+        state.annots[d.pageIdx][key].push(mk);
+        state.undoStack.push({ type: "add_markup", pageIdx: d.pageIdx, key, item: mk });
+        state.redoStack = [];
+        updateUndoRedoUI();
+        renderPageAnnots(d.pageIdx);
+        scheduleAutoSave();
+      } else if (d.type === "pen") {
+        d.pg.querySelector(".drag-layer").innerHTML = "";
+        if (d.pts.length < 2) return;
+        if (!state.annots[d.pageIdx]) state.annots[d.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[d.pageIdx].penStrokes)) state.annots[d.pageIdx].penStrokes = [];
+        const stObj = { id: `ink_${state.nextId++}`, colorHex: d.colorHex, width: 2.0, pts: d.pts };
+        state.annots[d.pageIdx].penStrokes.push(stObj);
+        state.undoStack.push({ type: "add_stroke", pageIdx: d.pageIdx, item: stObj });
+        state.redoStack = [];
+        updateUndoRedoUI();
+        renderPageAnnots(d.pageIdx);
+        scheduleAutoSave();
       } else if (d.type === "flowchart" && d.newRect) {
         const fc = state.annots[d.pageIdx]?.flowcharts?.[d.fcIdx];
         if (fc) {
@@ -4069,6 +4466,63 @@
         node.appendChild(del);
         tbLayer.appendChild(node);
       }
+      for (const mkKey of ["underlines", "strikethroughs"]) {
+        const isStrike = mkKey === "strikethroughs";
+        (a[mkKey] || []).forEach((mk, mkIdx) => {
+          (mk.rects || []).forEach(r => {
+            const el = document.createElement("div");
+            el.className = isStrike ? "strike-bar" : "underline-bar";
+            el.style.left = `${r[0] * 100}%`;
+            el.style.top = `${r[1] * 100}%`;
+            el.style.width = `${(r[2] - r[0]) * 100}%`;
+            el.style.height = `${Math.max(0.008, r[3] - r[1]) * 100}%`;
+            if (isStrike) el.style.color = mk.colorHex || "#DC2626";
+            else el.style.borderColor = mk.colorHex || "#DC2626";
+            el.onclick = (e) => {
+              if (state.toolMode !== "eraser") return;
+              e.stopPropagation();
+              const removed = a[mkKey].splice(mkIdx, 1)[0];
+              if (removed) {
+                state.undoStack.push({ type: "remove_markup", pageIdx, key: mkKey, idx: mkIdx, item: removed });
+                state.redoStack = [];
+                updateUndoRedoUI();
+                renderPageAnnots(pageIdx);
+                scheduleAutoSave();
+              }
+            };
+            layer.appendChild(el);
+          });
+        });
+      }
+      if ((a.penStrokes || []).length) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 100 100");
+        svg.setAttribute("preserveAspectRatio", "none");
+        svg.classList.add("ink-layer");
+        a.penStrokes.forEach((st, stIdx) => {
+          const pl = document.createElementNS("http://www.w3.org/2000/svg", "polyline");
+          pl.setAttribute("fill", "none");
+          pl.setAttribute("stroke", st.colorHex || "#0EA5E9");
+          pl.setAttribute("stroke-width", String((st.width || 2.0) * 0.17));
+          pl.setAttribute("stroke-linecap", "round");
+          pl.setAttribute("stroke-linejoin", "round");
+          pl.setAttribute("points", (st.pts || []).map(p => `${p[0] * 100},${p[1] * 100}`).join(" "));
+          pl.onclick = (e) => {
+            if (state.toolMode !== "eraser") return;
+            e.stopPropagation();
+            const removed = a.penStrokes.splice(stIdx, 1)[0];
+            if (removed) {
+              state.undoStack.push({ type: "remove_stroke", pageIdx, idx: stIdx, item: removed });
+              state.redoStack = [];
+              updateUndoRedoUI();
+              renderPageAnnots(pageIdx);
+              scheduleAutoSave();
+            }
+          };
+          svg.appendChild(pl);
+        });
+        layer.appendChild(svg);
+      }
     }
 
     function addTextBoxItem(pageIdx, rectNorm, focusNew = true) {
@@ -4128,6 +4582,24 @@
         const arr = state.annots[act.pageIdx].pyqs;
         arr.splice(Math.min(act.pyqIdx, arr.length), 0, act.pyq);
         renderPageAnnots(act.pageIdx);
+      } else if (act.type === "add_markup") {
+        const arr = state.annots[act.pageIdx]?.[act.key];
+        if (arr) { const i = arr.indexOf(act.item); if (i !== -1) arr.splice(i, 1); renderPageAnnots(act.pageIdx); }
+      } else if (act.type === "remove_markup") {
+        if (!state.annots[act.pageIdx]) state.annots[act.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[act.pageIdx][act.key])) state.annots[act.pageIdx][act.key] = [];
+        state.annots[act.pageIdx][act.key].splice(Math.min(act.idx, state.annots[act.pageIdx][act.key].length), 0, act.item);
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "add_stroke") {
+        const arr = state.annots[act.pageIdx]?.penStrokes;
+        if (arr) { const i = arr.indexOf(act.item); if (i !== -1) arr.splice(i, 1); renderPageAnnots(act.pageIdx); }
+      } else if (act.type === "remove_stroke") {
+        if (!state.annots[act.pageIdx]) state.annots[act.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[act.pageIdx].penStrokes)) state.annots[act.pageIdx].penStrokes = [];
+        state.annots[act.pageIdx].penStrokes.splice(Math.min(act.idx, state.annots[act.pageIdx].penStrokes.length), 0, act.item);
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "bulk_snapshot") {
+        applyBulkSnapshot(act, false);
       }
       state.redoStack.push(act);
       updateUndoRedoUI();
@@ -4167,6 +4639,24 @@
           if (i !== -1) arr.splice(i, 1);
           renderPageAnnots(act.pageIdx);
         }
+      } else if (act.type === "add_markup") {
+        if (!state.annots[act.pageIdx]) state.annots[act.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[act.pageIdx][act.key])) state.annots[act.pageIdx][act.key] = [];
+        state.annots[act.pageIdx][act.key].push(act.item);
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "remove_markup") {
+        const arr = state.annots[act.pageIdx]?.[act.key];
+        if (arr) { const i = arr.indexOf(act.item); if (i !== -1) arr.splice(i, 1); renderPageAnnots(act.pageIdx); }
+      } else if (act.type === "add_stroke") {
+        if (!state.annots[act.pageIdx]) state.annots[act.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [], underlines: [], strikethroughs: [], penStrokes: [] };
+        if (!Array.isArray(state.annots[act.pageIdx].penStrokes)) state.annots[act.pageIdx].penStrokes = [];
+        state.annots[act.pageIdx].penStrokes.push(act.item);
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "remove_stroke") {
+        const arr = state.annots[act.pageIdx]?.penStrokes;
+        if (arr) { const i = arr.indexOf(act.item); if (i !== -1) arr.splice(i, 1); renderPageAnnots(act.pageIdx); }
+      } else if (act.type === "bulk_snapshot") {
+        applyBulkSnapshot(act, true);
       }
       state.undoStack.push(act);
       updateUndoRedoUI();
@@ -4301,15 +4791,31 @@
       });
     }
 
+    function applyAnimationsPref(persist = false) {
+      document.body.classList.toggle("anims-on", Boolean(state.animationsEnabled));
+      const btn = document.getElementById("animToggleBtn");
+      if (btn) {
+        btn.classList.toggle("active", Boolean(state.animationsEnabled));
+        btn.textContent = state.animationsEnabled ? "Anim" : "Anim Off";
+      }
+      if (persist) scheduleSaveUiPrefs();
+    }
+
     function setToolMode(mode) {
       state.toolMode = mode;
       document.getElementById("modeHighlightBtn").classList.toggle("active", mode === "highlight");
       document.getElementById("modeTopicAutoBtn").classList.toggle("active", mode === "topic-auto");
       document.getElementById("modeTextBoxBtn").classList.toggle("active", mode === "textbox");
       document.getElementById("modeEraserBtn").classList.toggle("active", mode === "eraser");
+      document.getElementById("modePenBtn").classList.toggle("active", mode === "pen");
+      document.getElementById("modeUnderlineBtn").classList.toggle("active", mode === "underline");
+      document.getElementById("modeStrikeBtn").classList.toggle("active", mode === "strike");
       document.querySelectorAll(".pdf-page").forEach(pg => {
         pg.classList.toggle("mode-textbox", mode === "textbox");
         pg.classList.toggle("mode-eraser", mode === "eraser");
+        pg.classList.toggle("mode-pen", mode === "pen");
+        pg.classList.toggle("mode-underline", mode === "underline");
+        pg.classList.toggle("mode-strike", mode === "strike");
       });
     }
 
@@ -4330,6 +4836,405 @@
       }
       const tot = totalHighlightsCount();
       document.getElementById("sbTotalHl").textContent = `${tot} highlight${tot === 1 ? "" : "s"}`;
+      refreshAiClearStats();
+    }
+
+    // =========================================================================
+    // 10b. AI Clear Tab & Fix All Highlights / Glitch Repair
+    // =========================================================================
+    function isAiHighlight(item) {
+      return Boolean(item && (item.isAi === true || String(item.id || "").startsWith("ai_")));
+    }
+
+    function isImportedHighlight(item) {
+      return Boolean(item && (item.isImported === true || String(item.id || "").startsWith("imp_")));
+    }
+
+    function getAiClearPageIndices() {
+      if (!state.totalPages) return [];
+      if (state.aiClearScope === "page") return [clamp(state.currentPage - 1, 0, state.totalPages - 1)];
+      return Array.from({ length: state.totalPages }, (_, i) => i);
+    }
+
+    function clonePageMap(src, pageIndices) {
+      const out = {};
+      for (const idx of pageIndices) {
+        out[idx] = src[idx] ? JSON.parse(JSON.stringify(src[idx])) : null;
+      }
+      return out;
+    }
+
+    function applyBulkSnapshot(snap, useNext) {
+      const hlMap = useNext ? snap.nextHighlights : snap.prevHighlights;
+      const anMap = useNext ? snap.nextAnnots : snap.prevAnnots;
+      if (useNext && Array.isArray(snap.nextHiddenCats)) state.hiddenCats = new Set(snap.nextHiddenCats);
+      else if (!useNext && Array.isArray(snap.prevHiddenCats)) state.hiddenCats = new Set(snap.prevHiddenCats);
+      if (useNext && typeof snap.nextOpacity === "number") { state.opacity = snap.nextOpacity; updateOpacityUI(); }
+      else if (!useNext && typeof snap.prevOpacity === "number") { state.opacity = snap.prevOpacity; updateOpacityUI(); }
+      for (const idx of snap.pageIndices || []) {
+        if (hlMap[idx] == null) delete state.highlights[idx];
+        else state.highlights[idx] = JSON.parse(JSON.stringify(hlMap[idx]));
+        if (anMap[idx] == null) delete state.annots[idx];
+        else state.annots[idx] = JSON.parse(JSON.stringify(anMap[idx]));
+        renderPageHighlights(idx);
+        renderPageAnnots(idx);
+      }
+    }
+
+    function setAiClearMessage(text) {
+      const el = document.getElementById("aiClearResult");
+      if (!el) return;
+      el.textContent = text || "";
+      el.classList.toggle("visible", Boolean(text));
+    }
+
+    function refreshAiClearStats() {
+      const aiEl = document.getElementById("stAiHl");
+      if (!aiEl) return;
+      let aiHl = 0, impHl = 0, manHl = 0, pyqs = 0, boxes = 0, tbs = 0;
+      for (const idx of getAiClearPageIndices()) {
+        for (const h of state.highlights[idx] || []) {
+          if (isAiHighlight(h)) aiHl += 1;
+          else if (isImportedHighlight(h)) impHl += 1;
+          else manHl += 1;
+        }
+        const a = state.annots[idx];
+        if (a) {
+          pyqs += (a.pyqs || []).length;
+          boxes += (a.formulas || []).length + (a.checks || []).length + (a.flowcharts || []).length;
+          tbs += (a.textboxes || []).length;
+        }
+      }
+      aiEl.textContent = String(aiHl);
+      document.getElementById("stImpHl").textContent = String(impHl);
+      document.getElementById("stManHl").textContent = String(manHl);
+      document.getElementById("stPyq").textContent = String(pyqs);
+      document.getElementById("stBoxes").textContent = String(boxes);
+      document.getElementById("stTextBoxes").textContent = String(tbs);
+    }
+
+    function clearAiAnnotations(mode) {
+      if (!state.totalPages) return showToast("Open a PDF first");
+      const pageIndices = getAiClearPageIndices();
+      const includeImp = Boolean(document.getElementById("chkIncludeImportedHl")?.checked);
+      const prevHighlights = clonePageMap(state.highlights, pageIndices);
+      const prevAnnots = clonePageMap(state.annots, pageIndices);
+
+      let rmHl = 0, rmPyq = 0, rmBox = 0;
+      for (const idx of pageIndices) {
+        const curHl = state.highlights[idx];
+        if (Array.isArray(curHl) && curHl.length) {
+          if (mode === "all_highlights") {
+            rmHl += curHl.length;
+            state.highlights[idx] = [];
+          } else if (mode === "all_ai_and_boxes" || mode === "ai_highlights") {
+            const kept = curHl.filter(h => {
+              const drop = isAiHighlight(h) || (includeImp && isImportedHighlight(h));
+              if (drop) rmHl += 1;
+              return !drop;
+            });
+            state.highlights[idx] = kept;
+          }
+        }
+        const curA = state.annots[idx];
+        if (curA) {
+          if (mode === "all_ai_and_boxes" || mode === "pyqs") {
+            rmPyq += (curA.pyqs || []).length;
+            curA.pyqs = [];
+          }
+          if (mode === "all_ai_and_boxes" || mode === "formula_flow") {
+            rmBox += (curA.formulas || []).length + (curA.checks || []).length + (curA.flowcharts || []).length;
+            curA.formulas = [];
+            curA.checks = [];
+            curA.flowcharts = [];
+          }
+        }
+      }
+
+      if (rmHl === 0 && rmPyq === 0 && rmBox === 0) {
+        const msg = "Nothing matching to remove in selected scope.";
+        setAiClearMessage(msg);
+        return showToast(msg);
+      }
+
+      const nextHighlights = clonePageMap(state.highlights, pageIndices);
+      const nextAnnots = clonePageMap(state.annots, pageIndices);
+      state.undoStack.push({ type: "bulk_snapshot", pageIndices, prevHighlights, nextHighlights, prevAnnots, nextAnnots });
+      state.redoStack = [];
+      for (const idx of pageIndices) {
+        renderPageHighlights(idx);
+        renderPageAnnots(idx);
+      }
+      updateUndoRedoUI();
+      renderCategories();
+      updateStatusBar();
+      scheduleAutoSave();
+
+      const parts = [];
+      if (rmHl) parts.push(`${rmHl} highlight${rmHl === 1 ? "" : "s"}`);
+      if (rmPyq) parts.push(`${rmPyq} PYQ tag${rmPyq === 1 ? "" : "s"} & outline${rmPyq === 1 ? "" : "s"}`);
+      if (rmBox) parts.push(`${rmBox} box${rmBox === 1 ? "" : "es"}`);
+      const scopeLbl = state.aiClearScope === "page" ? `Page ${state.currentPage}` : "all pages";
+      const msg = `Removed ${parts.join(", ")} on ${scopeLbl} (Ctrl+Z to undo).`;
+      setAiClearMessage(msg);
+      showToast(msg);
+    }
+
+    function _sanitizeNormRect(r, minSize = 0.002) {
+      if (!Array.isArray(r) || r.length < 4) return null;
+      const vals = r.slice(0, 4).map(Number);
+      if (vals.some(v => !Number.isFinite(v))) return null;
+      let x0 = Math.min(vals[0], vals[2]);
+      let x1 = Math.max(vals[0], vals[2]);
+      let y0 = Math.min(vals[1], vals[3]);
+      let y1 = Math.max(vals[1], vals[3]);
+      const raw = [vals[0], vals[1], vals[2], vals[3]];
+      x0 = clamp(x0, 0, 1);
+      x1 = clamp(x1, 0, 1);
+      y0 = clamp(y0, 0, 1);
+      y1 = clamp(y1, 0, 1);
+      if ((x1 - x0) < minSize || (y1 - y0) < minSize) return null;
+      const out = [round5(x0), round5(y0), round5(x1), round5(y1)];
+      const changed = out.some((v, i) => Math.abs(v - raw[i]) > 0.0002);
+      return { rect: out, changed };
+    }
+
+    function _rectIoU(a, b) {
+      const ix0 = Math.max(a[0], b[0]), iy0 = Math.max(a[1], b[1]);
+      const ix1 = Math.min(a[2], b[2]), iy1 = Math.min(a[3], b[3]);
+      const iw = Math.max(0, ix1 - ix0), ih = Math.max(0, iy1 - iy0);
+      const inter = iw * ih;
+      if (inter <= 0) return 0;
+      const areaA = Math.max(0, a[2] - a[0]) * Math.max(0, a[3] - a[1]);
+      const areaB = Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+      return inter / Math.max(1e-9, areaA + areaB - inter);
+    }
+
+    function _validHexColor(hexStr) {
+      const s = String(hexStr || "").trim().toUpperCase();
+      if (/^#[0-9A-F]{6}$/.test(s)) return s;
+      if (/^[0-9A-F]{6}$/.test(s)) return `#${s}`;
+      return "";
+    }
+
+    function fixAllHighlightsAndLayers() {
+      if (!state.totalPages) return showToast("Open a PDF first");
+      const pageIndices = Array.from({ length: state.totalPages }, (_, i) => i);
+      const prevHighlights = clonePageMap(state.highlights, pageIndices);
+      const prevAnnots = clonePageMap(state.annots, pageIndices);
+      const prevHiddenCats = Array.from(state.hiddenCats);
+      const prevOpacity = state.opacity;
+
+      let fixedRects = 0, droppedItems = 0, mergedDupes = 0, fixedColors = 0, fixedIds = 0, fixedAnnots = 0;
+      const seenIds = new Set();
+      const fallbackSw = state.swatches[0] || { id: "cat_1", hex: "#0EA5E9" };
+
+      for (const idx of pageIndices) {
+        const curHl = state.highlights[idx];
+        if (Array.isArray(curHl)) {
+          const cleaned = [];
+          for (const item of curHl) {
+            if (!item || typeof item !== "object") { droppedItems += 1; continue; }
+            const cleanRects = [];
+            for (const rr of (item.rects || [])) {
+              const sr = _sanitizeNormRect(rr, 0.002);
+              if (!sr) { droppedItems += 1; continue; }
+              if (sr.changed) fixedRects += 1;
+              cleanRects.push(sr.rect);
+            }
+            if (!cleanRects.length) { droppedItems += 1; continue; }
+
+            let hex = _validHexColor(item.colorHex);
+            if (!hex) { hex = fallbackSw.hex.toUpperCase(); fixedColors += 1; }
+            else if (hex !== item.colorHex) { fixedColors += 1; }
+            const cid = resolveCategoryIdForHighlight({ ...item, colorHex: hex });
+            const nextCid = (item.colorId && state.swatches.some(s => s.id === item.colorId)) ? item.colorId : cid;
+            if (nextCid !== item.colorId) fixedColors += 1;
+
+            let nextId = String(item.id || "").trim();
+            if (!nextId || seenIds.has(nextId)) {
+              nextId = `${isAiHighlight(item) ? "ai" : isImportedHighlight(item) ? "imp" : "hl"}_${state.nextId++}`;
+              fixedIds += 1;
+            }
+            seenIds.add(nextId);
+
+            // Deduplicate heavily overlapping stacked highlights of the same colour
+            const isDupe = cleaned.some(existing => {
+              if (existing.colorHex !== hex || existing.rects.length !== cleanRects.length) return false;
+              return cleanRects.every((cr, k) => _rectIoU(cr, existing.rects[k]) >= 0.85);
+            });
+            if (isDupe) { mergedDupes += 1; continue; }
+
+            cleaned.push({ ...item, id: nextId, colorHex: hex, colorId: nextCid, rects: cleanRects });
+          }
+          state.highlights[idx] = cleaned;
+        }
+
+        const a = state.annots[idx];
+        if (a && typeof a === "object") {
+          const cleanForms = [];
+          for (const fr of (a.formulas || [])) {
+            const sr = _sanitizeNormRect(fr, 0.002);
+            if (!sr) { fixedAnnots += 1; continue; }
+            if (sr.changed) fixedAnnots += 1;
+            if (cleanForms.some(ef => _rectIoU(ef, sr.rect) >= 0.85)) { mergedDupes += 1; continue; }
+            cleanForms.push(sr.rect);
+          }
+          a.formulas = cleanForms;
+
+          a.checks = (a.checks || []).filter(pt => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1]))).map(pt => {
+            const nx = round5(clamp(Number(pt[0]), 0, 1));
+            const ny = round5(clamp(Number(pt[1]), 0, 1));
+            if (nx !== Number(pt[0]) || ny !== Number(pt[1])) fixedAnnots += 1;
+            return [nx, ny];
+          });
+
+          const cleanPyqs = [];
+          for (const p of (a.pyqs || [])) {
+            const sr = _sanitizeNormRect(p?.rect, 0.004);
+            if (!sr || !String(p?.text || "").trim()) { fixedAnnots += 1; continue; }
+            if (sr.changed) fixedAnnots += 1;
+            const normTxt = String(p.text).replace(/\s+/g, " ").trim().toLowerCase();
+            if (cleanPyqs.some(ep => String(ep.text).replace(/\s+/g, " ").trim().toLowerCase() === normTxt && _rectIoU(ep.rect, sr.rect) >= 0.7)) {
+              mergedDupes += 1;
+              continue;
+            }
+            const cleanLines = [];
+            for (const lr of (p.lineRects || [])) {
+              const sl = _sanitizeNormRect(lr, 0.002);
+              if (!sl) { fixedAnnots += 1; continue; }
+              if (sl.changed) fixedAnnots += 1;
+              cleanLines.push(sl.rect);
+            }
+            cleanPyqs.push({ ...p, rect: sr.rect, lineRects: cleanLines });
+          }
+          a.pyqs = cleanPyqs;
+
+          const cleanFc = [];
+          for (const f of (a.flowcharts || [])) {
+            const sr = _sanitizeNormRect(f?.rect, 0.005);
+            if (!sr) { fixedAnnots += 1; continue; }
+            if (sr.changed) fixedAnnots += 1;
+            if (cleanFc.some(ef => ef.text === f.text && _rectIoU(ef.rect, sr.rect) >= 0.8)) { mergedDupes += 1; continue; }
+            cleanFc.push({ ...f, rect: sr.rect });
+          }
+          a.flowcharts = cleanFc;
+
+          const cleanTb = [];
+          for (const tb of (a.textboxes || [])) {
+            const sr = _sanitizeNormRect(tb?.rect, 0.005);
+            if (!sr) { fixedAnnots += 1; continue; }
+            if (sr.changed) fixedAnnots += 1;
+            cleanTb.push({ ...tb, rect: sr.rect });
+          }
+          a.textboxes = cleanTb;
+
+          for (const mkKey of ["underlines", "strikethroughs"]) {
+            if (!Array.isArray(a[mkKey])) continue;
+            const cleanMk = [];
+            for (const mk of a[mkKey]) {
+              const rList = [];
+              for (const rr of (mk?.rects || [])) {
+                const sr = _sanitizeNormRect(rr, 0.002);
+                if (!sr) { fixedAnnots += 1; continue; }
+                if (sr.changed) fixedAnnots += 1;
+                rList.push(sr.rect);
+              }
+              if (!rList.length) { fixedAnnots += 1; continue; }
+              const hex = _validHexColor(mk.colorHex) || fallbackSw.hex.toUpperCase();
+              cleanMk.push({ ...mk, colorHex: hex, rects: rList });
+            }
+            a[mkKey] = cleanMk;
+          }
+
+          if (Array.isArray(a.penStrokes)) {
+            const cleanInk = [];
+            for (const st of a.penStrokes) {
+              const pts = (st?.pts || []).filter(pt => Array.isArray(pt) && pt.length >= 2 && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1]))).map(pt => [round5(clamp(Number(pt[0]), 0, 1)), round5(clamp(Number(pt[1]), 0, 1))]);
+              if (pts.length < 2) { fixedAnnots += 1; continue; }
+              const hex = _validHexColor(st.colorHex) || fallbackSw.hex.toUpperCase();
+              cleanInk.push({ ...st, colorHex: hex, pts });
+            }
+            a.penStrokes = cleanInk;
+          }
+        }
+      }
+
+      const unhiddenCount = state.hiddenCats.size;
+      if (unhiddenCount > 0) state.hiddenCats.clear();
+      let opacityFixed = false;
+      if (!Number.isFinite(state.opacity) || state.opacity < 0.12 || state.opacity > 0.8) {
+        state.opacity = 0.38;
+        opacityFixed = true;
+      }
+      updateOpacityUI();
+
+      // Clear any stuck drag overlay / popover and force crisp re-render of page layers
+      _activeDrag = null;
+      closeHlPopover();
+      document.querySelectorAll(".drag-layer").forEach(el => { el.innerHTML = ""; });
+      const wPx = Math.round(BASE_PAGE_WIDTH * state.zoom);
+      for (const idx of pageIndices) {
+        const pg = document.getElementById(`pdf-page-${idx}`);
+        if (pg) {
+          const sz = state.pageSizes[idx] || { w: 595, h: 842 };
+          pg.style.width = `${wPx}px`;
+          pg.style.height = `${Math.round((sz.h / sz.w) * wPx)}px`;
+        }
+        renderPageHighlights(idx);
+        renderPageAnnots(idx);
+        if (state.pageData[idx]) state.pageData[idx].renderedDpi = 0;
+        pageRenderPending.add(idx);
+      }
+      pumpRenderQueues();
+
+      const dataChanged = fixedRects + droppedItems + mergedDupes + fixedColors + fixedIds + fixedAnnots + unhiddenCount > 0 || opacityFixed;
+      if (dataChanged) {
+        const nextHighlights = clonePageMap(state.highlights, pageIndices);
+        const nextAnnots = clonePageMap(state.annots, pageIndices);
+        state.undoStack.push({
+          type: "bulk_snapshot",
+          pageIndices,
+          prevHighlights,
+          nextHighlights,
+          prevAnnots,
+          nextAnnots,
+          prevHiddenCats,
+          nextHiddenCats: [],
+          prevOpacity,
+          nextOpacity: state.opacity,
+        });
+        state.redoStack = [];
+        updateUndoRedoUI();
+        scheduleAutoSave();
+      }
+      renderCategories();
+      updateStatusBar();
+
+      const parts = [];
+      if (mergedDupes) parts.push(`${mergedDupes} duplicate${mergedDupes === 1 ? "" : "s"} merged`);
+      if (fixedRects) parts.push(`${fixedRects} rect${fixedRects === 1 ? "" : "s"} clamped`);
+      if (droppedItems) parts.push(`${droppedItems} corrupt item${droppedItems === 1 ? "" : "s"} removed`);
+      if (fixedColors) parts.push(`${fixedColors} color${fixedColors === 1 ? "" : "s"} synced`);
+      if (fixedIds) parts.push(`${fixedIds} ID${fixedIds === 1 ? "" : "s"} fixed`);
+      if (fixedAnnots) parts.push(`${fixedAnnots} box/PYQ coord${fixedAnnots === 1 ? "" : "s"} repaired`);
+      if (unhiddenCount) parts.push(`${unhiddenCount} hidden categor${unhiddenCount === 1 ? "y" : "ies"} shown`);
+      if (opacityFixed) parts.push("opacity reset to 38%");
+      const msg = parts.length
+        ? `Fixed: ${parts.join(", ")} (layers refreshed, Ctrl+Z to undo).`
+        : "All highlights & layers verified — no glitches found (layers refreshed).";
+      setAiClearMessage(msg);
+      showToast(parts.length ? `Fixed ${parts.length} issue type${parts.length === 1 ? "" : "s"}` : "Highlights verified & refreshed");
+    }
+
+    function setLeftTab(tabName) {
+      document.getElementById("tabThumbsBtn").classList.toggle("active", tabName === "thumbs");
+      document.getElementById("tabOutlineBtn").classList.toggle("active", tabName === "outline");
+      document.getElementById("tabAiClearBtn").classList.toggle("active", tabName === "ai-clear");
+      document.getElementById("thumbsPane").classList.toggle("active", tabName === "thumbs");
+      document.getElementById("outlinePane").classList.toggle("active", tabName === "outline");
+      document.getElementById("aiClearPane").classList.toggle("active", tabName === "ai-clear");
+      if (tabName === "ai-clear") refreshAiClearStats();
     }
 
     const AI_PROVIDER_CONFIG = {
@@ -4466,6 +5371,69 @@
       else if (res && res.error) showToast(res.error);
     }
 
+    async function exportRevisionSheet() {
+      if (!state.pdfPath) return;
+      const res = await window.pywebview.api.export_revision_sheet_dialog(buildExportPayload(false));
+      if (res && res.saved_path) showToast(`Exported Revision Sheet: ${res.filename}`);
+      else if (res && res.error) showToast(res.error);
+    }
+
+    async function exportInteractiveHtml() {
+      if (!state.pdfPath) return;
+      const res = await window.pywebview.api.export_interactive_html_dialog(buildExportPayload(false));
+      if (res && res.saved_path) showToast(`Exported Interactive HTML: ${res.filename}`);
+      else if (res && res.error) showToast(res.error);
+    }
+
+    async function reorderPages(fromIdx, toIdx) {
+      if (!state.totalPages || fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= state.totalPages || toIdx >= state.totalPages) return;
+      const order = Array.from({ length: state.totalPages }, (_, i) => i);
+      const [moved] = order.splice(fromIdx, 1);
+      order.splice(toIdx, 0, moved);
+      const res = await window.pywebview.api.reorder_pdf_pages(order);
+      if (!res || !res.ok) return showToast(res?.error || "Could not reorder pages");
+      const newHl = {}, newAn = {};
+      order.forEach((oldIdx, newIdx) => {
+        if (state.highlights[oldIdx]) newHl[newIdx] = state.highlights[oldIdx];
+        if (state.annots[oldIdx]) newAn[newIdx] = state.annots[oldIdx];
+      });
+      state.highlights = newHl;
+      state.annots = newAn;
+      state.pageSizes = res.page_sizes;
+      state.totalPages = res.total_pages;
+      state.pageData = {};
+      buildViewerPages();
+      buildThumbnails();
+      goToPage(toIdx + 1, false);
+      scheduleAutoSave();
+      showToast(`Moved page ${fromIdx + 1} to ${toIdx + 1}`);
+    }
+
+    async function testAiConnection() {
+      const box = document.getElementById("apiTestStatus");
+      const provider = document.getElementById("providerSelect").value || "gemini";
+      const apiKey = document.getElementById("apiKeyInput").value.trim() || state.apiKey;
+      const apiBaseUrl = document.getElementById("apiBaseUrlInput").value.trim();
+      const sel = document.getElementById("modelSelect").value;
+      const defaultM = (AI_PROVIDER_CONFIG[provider] || AI_PROVIDER_CONFIG.gemini).models[0];
+      const modelName = (sel === "__custom__" ? document.getElementById("customModelInput").value.trim() : sel) || defaultM;
+      box.className = "api-test-status busy";
+      box.textContent = "Testing connection...";
+      const res = await window.pywebview.api.test_ai_connection({
+        provider,
+        api_key: apiKey,
+        api_base_url: apiBaseUrl,
+        model_name: modelName,
+      });
+      if (res && res.ok) {
+        box.className = "api-test-status ok";
+        box.textContent = res.message || "Connected!";
+      } else {
+        box.className = "api-test-status err";
+        box.textContent = res?.error || "Connection test failed.";
+      }
+    }
+
     function shiftRecordAfterInsert(obj, insIdx) {
       const out = {};
       for (const [k, v] of Object.entries(obj)) {
@@ -4576,10 +5544,20 @@
             id: `ai_${state.nextId++}`,
             colorHex: h.colorHex || "#0EA5E9",
             colorId: h.colorId || "cat_3",
+            isAi: true,
             rects: h.rects || [],
           });
         }
         renderPageHighlights(pageIdx);
+        if (state.animationsEnabled) {
+          const pgEl = document.getElementById(`pdf-page-${pageIdx}`);
+          if (pgEl) {
+            pgEl.querySelectorAll(".hl-rect").forEach((el, k) => {
+              el.classList.add("anim-in");
+              el.style.animationDelay = `${Math.min(k * 35, 450)}ms`;
+            });
+          }
+        }
       }
       const aIn = payload.annots || payload;
       if (aIn.formulas || aIn.checks || aIn.pyqs || aIn.flowcharts) {
@@ -4590,8 +5568,15 @@
           pyqs: [...(cur.pyqs || []), ...(aIn.pyqs || [])],
           flowcharts: [...(cur.flowcharts || []), ...(aIn.flowcharts || [])],
           textboxes: cur.textboxes || [],
+          underlines: cur.underlines || [],
+          strikethroughs: cur.strikethroughs || [],
+          penStrokes: cur.penStrokes || [],
         };
         renderPageAnnots(pageIdx);
+        if (state.animationsEnabled) {
+          const pgEl = document.getElementById(`pdf-page-${pageIdx}`);
+          if (pgEl) pgEl.querySelectorAll(".margin-card, .formula-rect").forEach(el => el.classList.add("anim-in"));
+        }
       }
       if (Array.isArray(payload.topicMap)) state.topicMap = payload.topicMap;
       else if (Array.isArray(payload.topic_map)) state.topicMap = payload.topic_map;
@@ -4684,6 +5669,8 @@
     document.getElementById("welcomeOpenBtn").onclick = openPdf;
     document.getElementById("menuSaveAppBtn").onclick = () => { closeAllPopovers(); runAutoSave(false); };
     document.getElementById("menuExportBtn").onclick = () => { closeAllPopovers(); exportPdfAs(); };
+    document.getElementById("menuRevisionSheetBtn").onclick = () => { closeAllPopovers(); exportRevisionSheet(); };
+    document.getElementById("menuInteractiveHtmlBtn").onclick = () => { closeAllPopovers(); exportInteractiveHtml(); };
     document.getElementById("menuShelfBtn").onclick = () => showShelfView(true);
     document.getElementById("showShelfBtn").onclick = () => showShelfView(true);
 
@@ -4770,19 +5757,23 @@
       btn.onclick = () => { state.theme.deskSurface = btn.dataset.desk; applyTheme(true); };
     });
 
-    // Left Sidebar Tabs
-    document.getElementById("tabThumbsBtn").onclick = () => {
-      document.getElementById("tabThumbsBtn").classList.add("active");
-      document.getElementById("tabOutlineBtn").classList.remove("active");
-      document.getElementById("thumbsPane").classList.add("active");
-      document.getElementById("outlinePane").classList.remove("active");
-    };
-    document.getElementById("tabOutlineBtn").onclick = () => {
-      document.getElementById("tabOutlineBtn").classList.add("active");
-      document.getElementById("tabThumbsBtn").classList.remove("active");
-      document.getElementById("outlinePane").classList.add("active");
-      document.getElementById("thumbsPane").classList.remove("active");
-    };
+    // Left Sidebar Tabs & AI Clear / Fix All Highlights
+    document.getElementById("tabThumbsBtn").onclick = () => setLeftTab("thumbs");
+    document.getElementById("tabOutlineBtn").onclick = () => setLeftTab("outline");
+    document.getElementById("tabAiClearBtn").onclick = () => setLeftTab("ai-clear");
+    document.querySelectorAll("#aiClearScopeRow .seg-choice").forEach(btn => {
+      btn.onclick = () => {
+        state.aiClearScope = btn.dataset.scope === "page" ? "page" : "all";
+        document.querySelectorAll("#aiClearScopeRow .seg-choice").forEach(b => b.classList.toggle("active", b === btn));
+        refreshAiClearStats();
+      };
+    });
+    document.getElementById("clearAllAiAndBoxesBtn").onclick = () => clearAiAnnotations("all_ai_and_boxes");
+    document.getElementById("clearAiHlBtn").onclick = () => clearAiAnnotations("ai_highlights");
+    document.getElementById("clearPyqBoxesBtn").onclick = () => clearAiAnnotations("pyqs");
+    document.getElementById("clearFormulaFlowBtn").onclick = () => clearAiAnnotations("formula_flow");
+    document.getElementById("clearAllHighlightsBtn").onclick = () => clearAiAnnotations("all_highlights");
+    document.getElementById("fixHighlightsBtn").onclick = fixAllHighlightsAndLayers;
 
     // Scroll Sync
     document.getElementById("canvasScroll").addEventListener("scroll", () => {
@@ -4845,6 +5836,10 @@
     document.getElementById("modeTopicAutoBtn").onclick = () => setToolMode("topic-auto");
     document.getElementById("modeTextBoxBtn").onclick = () => setToolMode("textbox");
     document.getElementById("modeEraserBtn").onclick = () => setToolMode("eraser");
+    document.getElementById("modePenBtn").onclick = () => setToolMode("pen");
+    document.getElementById("modeUnderlineBtn").onclick = () => setToolMode("underline");
+    document.getElementById("modeStrikeBtn").onclick = () => setToolMode("strike");
+    document.getElementById("animToggleBtn").onclick = () => { state.animationsEnabled = !state.animationsEnabled; applyAnimationsPref(true); showToast(state.animationsEnabled ? "PDF animations enabled" : "PDF animations disabled"); };
     document.getElementById("undoBtn").onclick = undo;
     document.getElementById("redoBtn").onclick = redo;
     document.getElementById("opacitySlider").oninput = (e) => {
@@ -4896,12 +5891,15 @@
     document.getElementById("providerSelect").onchange = (e) => {
       const nextProv = e.target.value;
       document.getElementById("apiBaseUrlInput").value = (nextProv === state.provider && state.apiBaseUrl) ? state.apiBaseUrl : "";
+      const testBox = document.getElementById("apiTestStatus");
+      if (testBox) { testBox.className = "api-test-status"; testBox.textContent = ""; }
       syncProviderModels(nextProv);
       updateKeyStatusUI();
     };
     document.getElementById("modelSelect").onchange = (e) => {
       document.getElementById("customModelInput").style.display = e.target.value === "__custom__" ? "block" : "none";
     };
+    document.getElementById("testAiConnBtn").onclick = testAiConnection;
     document.getElementById("saveApiOnlyBtn").onclick = async () => {
       await saveCurrentAiSettings();
       showToast("AI settings saved locally");

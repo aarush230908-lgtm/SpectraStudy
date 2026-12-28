@@ -1,6 +1,7 @@
 import base64
 import ctypes
 import hashlib
+import html as html_lib
 import io
 import json
 import os
@@ -1806,6 +1807,58 @@ def _make_square_ap(
     return writer._add_object(ap)
 
 
+def _make_markup_ap(
+    writer: PdfWriter,
+    quad_rects_pdf: list[tuple[float, float, float, float]],
+    bbox_pdf: tuple[float, float, float, float],
+    stroke_rgb: tuple[float, float, float],
+    is_strike: bool = False,
+):
+    bx0, by0, bx1, by1 = bbox_pdf
+    bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+    cmds = [f"q 1 J {stroke_rgb[0]:.3f} {stroke_rgb[1]:.3f} {stroke_rgb[2]:.3f} RG"]
+    for qx0, qy0, qx1, qy1 in quad_rects_pdf:
+        lh = max(1.0, qy1 - qy0)
+        lw_stroke = max(0.9, min(2.0, lh * 0.085))
+        lx0, lx1 = max(0.0, qx0 - bx0), max(0.5, qx1 - bx0)
+        ly = max(0.4, (qy0 - by0) + (lh * 0.48 if is_strike else max(0.8, lh * 0.12)))
+        cmds.append(f"{lw_stroke:.2f} w {lx0:.2f} {ly:.2f} m {lx1:.2f} {ly:.2f} l S")
+    cmds.append("Q\n")
+    ap = DecodedStreamObject()
+    ap.set_data("\n".join(cmds).encode("latin-1", errors="replace"))
+    ap[NameObject("/Type")] = NameObject("/XObject")
+    ap[NameObject("/Subtype")] = NameObject("/Form")
+    ap[NameObject("/BBox")] = RectangleObject((0.0, 0.0, bw, bh))
+    ap[NameObject("/Matrix")] = ArrayObject([NumberObject(1), NumberObject(0), NumberObject(0), NumberObject(1), NumberObject(0), NumberObject(0)])
+    return writer._add_object(ap)
+
+
+def _extract_words_text_in_rects(
+    words: list[tuple[float, float, float, float, str, int, int]],
+    norm_rects: list[list[float]],
+    pw: float,
+    ph: float,
+) -> str:
+    if not words or not norm_rects or pw <= 0 or ph <= 0:
+        return ""
+    picked: list[tuple[int, int, float, str]] = []
+    seen: set[int] = set()
+    for nr in norm_rects:
+        if not isinstance(nr, (list, tuple)) or len(nr) < 4:
+            continue
+        rx0, ry0, rx1, ry1 = float(nr[0]) * pw, float(nr[1]) * ph, float(nr[2]) * pw, float(nr[3]) * ph
+        for wi, w in enumerate(words):
+            if wi in seen:
+                continue
+            cx = (w[0] + w[2]) * 0.5
+            cy = (w[1] + w[3]) * 0.5
+            if (rx0 - 2.0) <= cx <= (rx1 + 2.0) and (ry0 - 2.0) <= cy <= (ry1 + 2.0):
+                seen.add(wi)
+                picked.append((w[5], w[6], w[0], w[4]))
+    picked.sort(key=lambda t: (t[0], t[1], t[2]))
+    return normalize_text(" ".join(t[3] for t in picked))
+
+
 def _make_ink_ap(writer: PdfWriter, pts_pdf: list[tuple[float, float]], bbox_pdf: tuple[float, float, float, float], stroke_rgb: tuple[float, float, float], stroke_w: float):
     bx0, by0, bx1, by1 = bbox_pdf
     bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
@@ -2005,6 +2058,7 @@ class HighlightAppAPI:
             "opt_legend_page": True,
             "opt_cross_page_ctx": True,
             "opacity": 0.38,
+            "animations_enabled": True,
             "swatches": None,
             "hidden_categories": [],
             "theme": dict(DEFAULT_THEME),
@@ -2025,6 +2079,7 @@ class HighlightAppAPI:
                     "opt_flowcharts",
                     "opt_legend_page",
                     "opt_cross_page_ctx",
+                    "animations_enabled",
                     "update_repo",
                     "update_url",
                     "auto_check_updates",
@@ -2083,6 +2138,8 @@ class HighlightAppAPI:
         updates = {}
         if "opacity" in prefs:
             updates["opacity"] = prefs.get("opacity", 0.38)
+        if "animations_enabled" in prefs:
+            updates["animations_enabled"] = bool(prefs.get("animations_enabled", True))
         if "swatches" in prefs and prefs.get("swatches") is not None:
             updates["swatches"] = prefs.get("swatches")
         if "hidden_categories" in prefs and isinstance(prefs.get("hidden_categories"), list):
@@ -2927,6 +2984,119 @@ class HighlightAppAPI:
                 "page_sizes": page_sizes,
             }
 
+    def reorder_pdf_pages(self, order: list[int]) -> dict:
+        with self._doc_lock:
+            if self._doc is None or not self._pdf_bytes:
+                return {"error": "Open a PDF first."}
+            reader = PdfReader(io.BytesIO(self._pdf_bytes))
+            total = len(reader.pages)
+            if not isinstance(order, list) or len(order) != total:
+                return {"error": "Invalid page order."}
+            try:
+                clean_order = [int(i) for i in order]
+            except Exception:
+                return {"error": "Invalid page index in order."}
+            if sorted(clean_order) != list(range(total)):
+                return {"error": "Page order must contain every page index exactly once."}
+            writer = PdfWriter()
+            for src_idx in clean_order:
+                writer.add_page(reader.pages[src_idx])
+            out_buf = io.BytesIO()
+            writer.write(out_buf)
+            new_bytes = out_buf.getvalue()
+            try:
+                self._doc.close()
+            except Exception:
+                pass
+            self._doc = pdfium.PdfDocument(new_bytes)
+            self._pdf_bytes = new_bytes
+            self._has_custom_pages = True
+            self._pdf_dirty = True
+            page_sizes = [
+                {"w": float(self._doc.get_page_size(i)[0]), "h": float(self._doc.get_page_size(i)[1])}
+                for i in range(len(self._doc))
+            ]
+            return {
+                "ok": True,
+                "order": clean_order,
+                "total_pages": len(self._doc),
+                "page_sizes": page_sizes,
+            }
+
+    def test_ai_connection(self, opts: dict) -> dict:
+        """Send a minimal test request to verify API key, model name, and Base URL."""
+        provider = str(opts.get("provider", "gemini")).strip().lower()
+        if provider not in AI_PROVIDERS:
+            provider = "gemini"
+        api_key = str(opts.get("api_key", "")).strip()
+        raw_base = str(opts.get("api_base_url", "")).strip()
+        try:
+            base_url = _normalize_base_url(raw_base, AI_PROVIDERS[provider]["base_url"]) if provider != "gemini" else ""
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not api_key and provider != "custom":
+            return {"ok": False, "error": f"Enter your {AI_PROVIDERS[provider]['label']} API key first."}
+        if provider == "custom" and not base_url:
+            return {"ok": False, "error": "Enter your Custom API Base URL first."}
+        default_m = AI_PROVIDERS[provider]["default_model"]
+        model_name = str(opts.get("model_name", default_m)).strip() or default_m
+        t0 = time.monotonic()
+        try:
+            if provider == "gemini":
+                client = genai.Client(api_key=api_key)
+                resp = client.models.generate_content(
+                    model=model_name,
+                    contents='Reply with only JSON: {"ok": true}',
+                    config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=16),
+                )
+                _ = resp.text
+            elif provider == "anthropic":
+                clean_base = base_url.rstrip("/")
+                url = clean_base if clean_base.endswith("/messages") else f"{clean_base}/messages"
+                headers = {
+                    "Content-Type": "application/json",
+                    "x-api-key": api_key,
+                    "anthropic-version": "2023-06-01",
+                    "User-Agent": "SpectraStudy/2.2",
+                }
+                self._http_post_json(url, headers, {
+                    "model": model_name,
+                    "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "Reply with OK"}],
+                }, timeout=20)
+            else:
+                clean_base = base_url.rstrip("/")
+                url = clean_base if clean_base.endswith("/chat/completions") else f"{clean_base}/chat/completions"
+                headers = {"Content-Type": "application/json", "User-Agent": "SpectraStudy/2.2"}
+                if api_key:
+                    headers["Authorization"] = f"Bearer {api_key}"
+                self._http_post_json(url, headers, {
+                    "model": model_name,
+                    "max_tokens": 16,
+                    "messages": [{"role": "user", "content": "Reply with OK"}],
+                }, timeout=20)
+            ms = int(round((time.monotonic() - t0) * 1000))
+            return {
+                "ok": True,
+                "provider": provider,
+                "model": model_name,
+                "latency_ms": ms,
+                "message": f"Connected to {AI_PROVIDERS[provider]['label']} ({model_name}) in {ms} ms",
+            }
+        except Exception as exc:
+            err_s = str(exc)
+            low = err_s.lower()
+            host_lbl = urllib.parse.urlparse(base_url).netloc if base_url else AI_PROVIDERS[provider]["label"]
+            if "11001" in err_s or "getaddrinfo" in low or "nameresolutionerror" in low:
+                return {"ok": False, "error": _format_network_error(exc, host_lbl)}
+            if "401" in err_s or "403" in err_s or "invalid api key" in low or "api_key_invalid" in low:
+                return {"ok": False, "error": f"Authentication failed ({AI_PROVIDERS[provider]['label']}): check your API key."}
+            if "404" in err_s or "not_found" in low:
+                return {"ok": False, "error": f"Model '{model_name}' not found (404) on {AI_PROVIDERS[provider]['label']}."}
+            if "429" in err_s or "resource_exhausted" in low:
+                return {"ok": False, "error": f"Rate limit reached (429) on {AI_PROVIDERS[provider]['label']}: key is valid, quota busy."}
+            return {"ok": False, "error": err_s[:240]}
+
     def render_page(self, page_idx: int, dpi: int = 144) -> dict:
         with self._doc_lock:
             if self._doc is None or page_idx < 0 or page_idx >= len(self._doc):
@@ -3635,6 +3805,68 @@ class HighlightAppAPI:
                     tb_annot[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_tb})
                     writer.add_annotation(page_number=dst_idx, annotation=tb_annot)
 
+                for is_strike, key_name in ((False, "underlines"), (True, "strikethroughs")):
+                    for mk in page_a.get(key_name, []):
+                        raw_rects = mk.get("rects") or []
+                        if not raw_rects:
+                            continue
+                        xs_all, ys_all, quad_pts, quad_rects_pdf = [], [], [], []
+                        for r in raw_rects:
+                            if not isinstance(r, (list, tuple)) or len(r) < 4:
+                                continue
+                            x0, x1 = cb_x0 + r[0] * cw, cb_x0 + r[2] * cw
+                            y_top_pdf, y_bot_pdf = cb_y1 - (r[1] * ch), cb_y1 - (r[3] * ch)
+                            xs_all.extend([x0, x1])
+                            ys_all.extend([y_bot_pdf, y_top_pdf])
+                            quad_pts.extend([x0, y_top_pdf, x1, y_top_pdf, x0, y_bot_pdf, x1, y_bot_pdf])
+                            quad_rects_pdf.append((min(x0, x1), min(y_bot_pdf, y_top_pdf), max(x0, x1), max(y_bot_pdf, y_top_pdf)))
+                        if not quad_rects_pdf:
+                            continue
+                        bbox_mk = (min(xs_all), min(ys_all), max(xs_all), max(ys_all))
+                        col_hex = _hex_no_hash(mk.get("colorHex", "#DC2626"), "dc2626")
+                        rgb_mk = hex_to_rgb01(col_hex)
+                        ap_mk = _make_markup_ap(writer, quad_rects_pdf, bbox_mk, rgb_mk, is_strike=is_strike)
+                        mk_annot = DictionaryObject({
+                            NameObject("/Type"): NameObject("/Annot"),
+                            NameObject("/Subtype"): NameObject("/StrikeOut" if is_strike else "/Underline"),
+                            NameObject("/Rect"): RectangleObject(bbox_mk),
+                            NameObject("/QuadPoints"): ArrayObject([FloatObject(v) for v in quad_pts]),
+                            NameObject("/C"): ArrayObject([FloatObject(c) for c in rgb_mk]),
+                            NameObject("/F"): NumberObject(4),
+                            NameObject("/Subj"): TextStringObject("SpectraStudy"),
+                            NameObject("/AP"): DictionaryObject({NameObject("/N"): ap_mk}),
+                        })
+                        writer.add_annotation(page_number=dst_idx, annotation=mk_annot)
+
+                for st_obj in page_a.get("penStrokes", []):
+                    raw_pts = st_obj.get("pts") or []
+                    if len(raw_pts) < 2:
+                        continue
+                    pts_pdf = [(cb_x0 + float(pt[0]) * cw, cb_y1 - float(pt[1]) * ch) for pt in raw_pts if len(pt) >= 2]
+                    if len(pts_pdf) < 2:
+                        continue
+                    col_hex = _hex_no_hash(st_obj.get("colorHex", "#0EA5E9"), "0ea5e9")
+                    rgb_st = hex_to_rgb01(col_hex)
+                    sw_pt = max(0.8, min(6.0, float(st_obj.get("width", 2.0))))
+                    xs = [p[0] for p in pts_pdf]
+                    ys = [p[1] for p in pts_pdf]
+                    pad = sw_pt + 2.0
+                    bbox_st = (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+                    ink_coords = ArrayObject([FloatObject(c) for pair in pts_pdf for c in pair])
+                    ap_st = _make_ink_ap(writer, pts_pdf, bbox_st, rgb_st, sw_pt)
+                    pen_annot = DictionaryObject({
+                        NameObject("/Type"): NameObject("/Annot"),
+                        NameObject("/Subtype"): NameObject("/Ink"),
+                        NameObject("/Rect"): RectangleObject(bbox_st),
+                        NameObject("/InkList"): ArrayObject([ink_coords]),
+                        NameObject("/C"): ArrayObject([FloatObject(c) for c in rgb_st]),
+                        NameObject("/BS"): DictionaryObject({NameObject("/W"): FloatObject(sw_pt)}),
+                        NameObject("/F"): NumberObject(4),
+                        NameObject("/Subj"): TextStringObject("SpectraStudy"),
+                        NameObject("/AP"): DictionaryObject({NameObject("/N"): ap_st}),
+                    })
+                    writer.add_annotation(page_number=dst_idx, annotation=pen_annot)
+
             with open(tmp_path, "wb") as out_f:
                 writer.write(out_f)
             with self._export_lock:
@@ -3652,6 +3884,427 @@ class HighlightAppAPI:
                     os.remove(tmp_path)
                 except Exception:
                     pass
+
+    # 1-Click Revision Sheet PDF Export (zero extra API calls, pure ReportLab)
+    def export_revision_sheet_dialog(self, payload: dict) -> dict:
+        if self._window is None or not self._pdf_path:
+            return {"error": "No PDF loaded."}
+        base, _ext = os.path.splitext(os.path.basename(self._pdf_path))
+        result = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            directory=os.path.dirname(self._pdf_path),
+            save_filename=f"{base}_Revision_Sheet.pdf",
+            file_types=("PDF Files (*.pdf)",),
+        )
+        if not result:
+            return {}
+        out_path = result[0] if isinstance(result, (list, tuple)) else result
+        if not out_path.lower().endswith(".pdf"):
+            out_path += ".pdf"
+        return self.export_revision_sheet_pdf(out_path, payload)
+
+    def export_revision_sheet_pdf(self, out_path: str, payload: dict) -> dict:
+        with self._doc_lock:
+            if self._doc is None:
+                return {"error": "No PDF loaded."}
+            total_pages = len(self._doc)
+            doc_name = os.path.basename(self._pdf_path or "Study Book.pdf")
+            highlights = payload.get("highlights") or {}
+            annots = payload.get("annots") or {}
+            swatches = payload.get("swatches") or []
+            sw_labels = {str(s.get("id", "")): str(s.get("label", "Highlight")) for s in swatches}
+
+            pyq_items: list[tuple[int, str, str]] = []
+            formula_items: list[tuple[int, str]] = []
+            note_items: list[tuple[int, str, str]] = []
+            hl_by_page: list[tuple[int, list[tuple[str, str, str]]]] = []
+
+            for p_idx in range(total_pages):
+                p_hls = highlights.get(str(p_idx)) or []
+                p_ann = annots.get(str(p_idx)) or {}
+                if not p_hls and not any(p_ann.get(k) for k in ("pyqs", "formulas", "flowcharts", "textboxes")):
+                    continue
+                page = self._doc[p_idx]
+                try:
+                    _cb_x0, _cb_y0, cw, ch, _cb_y1 = _page_crop_box(page)
+                    words = _pdfium_page_words(page)
+                finally:
+                    page.close()
+
+                for pq in (p_ann.get("pyqs") or []):
+                    tag = sanitize_ascii_pdf_text(str(pq.get("text", "")).replace("\n", " ").strip()) or "PYQ"
+                    ltxt = sanitize_ascii_pdf_text(_extract_words_text_in_rects(words, pq.get("lineRects") or [], cw, ch))
+                    pyq_items.append((p_idx + 1, tag, ltxt or "(See highlighted line on page)"))
+
+                for fr in (p_ann.get("formulas") or []):
+                    ftxt = sanitize_ascii_pdf_text(_extract_words_text_in_rects(words, [fr], cw, ch))
+                    formula_items.append((p_idx + 1, ftxt or "(Formula box on page)"))
+
+                for fc in (p_ann.get("flowcharts") or []):
+                    kind = "Mnemonic" if fc.get("noteType") == "mnemonic" else "Flowchart"
+                    ntxt = sanitize_ascii_pdf_text(str(fc.get("text", "")).strip())
+                    if ntxt:
+                        note_items.append((p_idx + 1, kind, ntxt))
+
+                for tb in (p_ann.get("textboxes") or []):
+                    ntxt = sanitize_ascii_pdf_text(str(tb.get("text", "")).strip())
+                    if ntxt:
+                        note_items.append((p_idx + 1, "Note", ntxt))
+
+                extracted_hls: list[tuple[str, str, str]] = []
+                for h in p_hls:
+                    htxt = sanitize_ascii_pdf_text(_extract_words_text_in_rects(words, h.get("rects") or [], cw, ch))
+                    if htxt:
+                        chex = str(h.get("colorHex", "#0EA5E9"))
+                        clbl = sanitize_ascii_pdf_text(sw_labels.get(str(h.get("colorId", "")), "Highlight"))
+                        extracted_hls.append((chex, clbl, htxt))
+                if extracted_hls:
+                    hl_by_page.append((p_idx + 1, extracted_hls))
+
+        pw, ph = 595.0, 842.0
+        margin_x = 42.0
+        max_w = pw - 2 * margin_x
+        buf = io.BytesIO()
+        c = rl_canvas.Canvas(buf, pagesize=(pw, ph))
+        y_top = 48.0
+        page_num = 1
+
+        def new_page() -> None:
+            nonlocal y_top, page_num
+            c.setFillColor(_rl_color((0.45, 0.50, 0.58)))
+            c.setFont("Helvetica", 7.8)
+            c.drawRightString(pw - margin_x, 24, f"SpectraStudy Revision Sheet  |  Page {page_num}")
+            c.showPage()
+            page_num += 1
+            y_top = 48.0
+
+        def ensure_space(needed: float) -> None:
+            if y_top + needed > ph - 44.0:
+                new_page()
+
+        def draw_section_hdr(title: str, rgb: tuple[float, float, float]) -> None:
+            nonlocal y_top
+            ensure_space(34.0)
+            y_top += 8.0
+            c.setFillColor(_rl_color(rgb))
+            c.setFont("Helvetica-Bold", 11.5)
+            c.drawString(margin_x, ph - y_top, title)
+            y_top += 5.0
+            c.setStrokeColor(_rl_color(rgb))
+            c.setLineWidth(1.0)
+            c.line(margin_x, ph - y_top, pw - margin_x, ph - y_top)
+            y_top += 13.0
+
+        # Banner
+        c.setFillColor(_rl_color((0.08, 0.35, 0.20)))
+        c.roundRect(margin_x, ph - 104.0, max_w, 58.0, 8.0, stroke=0, fill=1)
+        c.setFillColor(_rl_color((1.0, 1.0, 1.0)))
+        c.setFont("Helvetica-Bold", 15.5)
+        c.drawString(margin_x + 14.0, ph - 72.0, "SpectraStudy - Revision Cheat Sheet")
+        c.setFont("Helvetica", 9.0)
+        tot_hls = sum(len(items) for _p, items in hl_by_page)
+        sub_txt = sanitize_ascii_pdf_text(f"{doc_name}  |  {len(pyq_items)} PYQs  |  {len(formula_items)} Formulas  |  {len(note_items)} Notes  |  {tot_hls} Highlights")
+        c.drawString(margin_x + 14.0, ph - 91.0, sub_txt[:105])
+        y_top = 122.0
+
+        if not pyq_items and not formula_items and not note_items and not hl_by_page:
+            c.setFillColor(_rl_color((0.35, 0.40, 0.48)))
+            c.setFont("Helvetica", 10.5)
+            c.drawString(margin_x, ph - y_top, "No highlights, formulas, PYQs, or notes found on this PDF yet.")
+        else:
+            if pyq_items:
+                draw_section_hdr("NEET PYQ Lines", PYQ_OUTLINE)
+                for pg_no, tag, line_txt in pyq_items:
+                    lines = _wrap_pdf_lines(f"[{tag}]  {line_txt}", max_w - 48.0, "Helvetica", 9.0)
+                    ensure_space(len(lines) * 12.2 + 8.0)
+                    c.setFillColor(_rl_color(PYQ_FILL))
+                    c.rect(margin_x, ph - y_top - len(lines) * 12.2 + 6.0, max_w, len(lines) * 12.2 + 4.0, stroke=0, fill=1)
+                    c.setFillColor(_rl_color(RED_INK))
+                    c.setFont("Helvetica-Bold", 8.2)
+                    c.drawString(margin_x + 6.0, ph - y_top - 4.0, f"p.{pg_no}")
+                    c.setFillColor(_rl_color((0.12, 0.14, 0.18)))
+                    c.setFont("Helvetica", 9.0)
+                    for li, ln in enumerate(lines):
+                        c.drawString(margin_x + 38.0, ph - y_top - 4.0 - li * 12.0, ln)
+                    y_top += len(lines) * 12.2 + 8.0
+
+            if formula_items:
+                draw_section_hdr("Formulas & Equations", RED_INK)
+                for pg_no, ftxt in formula_items:
+                    lines = _wrap_pdf_lines(ftxt, max_w - 48.0, "Helvetica-Bold", 9.2)
+                    ensure_space(len(lines) * 12.5 + 8.0)
+                    c.setStrokeColor(_rl_color(RED_INK))
+                    c.setLineWidth(0.75)
+                    c.rect(margin_x, ph - y_top - len(lines) * 12.5 + 6.0, max_w, len(lines) * 12.5 + 4.0, stroke=1, fill=0)
+                    c.setFillColor(_rl_color(RED_INK))
+                    c.setFont("Helvetica-Bold", 8.2)
+                    c.drawString(margin_x + 6.0, ph - y_top - 4.0, f"p.{pg_no}")
+                    c.setFillColor(_rl_color((0.10, 0.12, 0.16)))
+                    c.setFont("Helvetica-Bold", 9.2)
+                    for li, ln in enumerate(lines):
+                        c.drawString(margin_x + 38.0, ph - y_top - 4.0 - li * 12.2, ln)
+                    y_top += len(lines) * 12.5 + 8.0
+
+            if note_items:
+                draw_section_hdr("Flowcharts, Mnemonics & Notes", FLOWCHART_TEXT)
+                for pg_no, kind, ntxt in note_items:
+                    lines = _wrap_pdf_lines(ntxt, max_w - 86.0, "Helvetica", 8.8)
+                    ensure_space(len(lines) * 11.8 + 8.0)
+                    fill_rgb = MNEMONIC_FILL if kind == "Mnemonic" else FLOWCHART_FILL
+                    txt_rgb = MNEMONIC_TEXT if kind == "Mnemonic" else FLOWCHART_TEXT
+                    c.setFillColor(_rl_color(fill_rgb))
+                    c.rect(margin_x, ph - y_top - len(lines) * 11.8 + 6.0, max_w, len(lines) * 11.8 + 4.0, stroke=0, fill=1)
+                    c.setFillColor(_rl_color(txt_rgb))
+                    c.setFont("Helvetica-Bold", 7.9)
+                    c.drawString(margin_x + 6.0, ph - y_top - 4.0, f"p.{pg_no} {kind}")
+                    c.setFillColor(_rl_color((0.14, 0.16, 0.20)))
+                    c.setFont("Helvetica", 8.8)
+                    for li, ln in enumerate(lines):
+                        c.drawString(margin_x + 76.0, ph - y_top - 4.0 - li * 11.6, ln)
+                    y_top += len(lines) * 11.8 + 8.0
+
+            if hl_by_page:
+                draw_section_hdr("Highlighted Key Points", (0.09, 0.64, 0.29))
+                for pg_no, items in hl_by_page:
+                    ensure_space(22.0)
+                    c.setFillColor(_rl_color((0.20, 0.25, 0.33)))
+                    c.setFont("Helvetica-Bold", 9.5)
+                    c.drawString(margin_x, ph - y_top - 3.0, f"Page {pg_no}")
+                    y_top += 14.0
+                    for chex, clbl, htxt in items:
+                        lines = _wrap_pdf_lines(htxt, max_w - 22.0, "Helvetica", 8.8)
+                        ensure_space(len(lines) * 11.6 + 6.0)
+                        rgb = hex_to_rgb01(chex)
+                        c.setFillColor(_rl_color(rgb))
+                        c.rect(margin_x + 2.0, ph - y_top - 7.0, 9.0, 9.0, stroke=0, fill=1)
+                        c.setFillColor(_rl_color((0.12, 0.15, 0.20)))
+                        c.setFont("Helvetica", 8.8)
+                        for li, ln in enumerate(lines):
+                            c.drawString(margin_x + 17.0, ph - y_top - 3.0 - li * 11.4, ln)
+                        y_top += len(lines) * 11.6 + 4.0
+                    y_top += 4.0
+
+        c.setFillColor(_rl_color((0.45, 0.50, 0.58)))
+        c.setFont("Helvetica", 7.8)
+        c.drawRightString(pw - margin_x, 24, f"SpectraStudy Revision Sheet  |  Page {page_num}")
+        c.showPage()
+        c.save()
+        Path(out_path).write_bytes(buf.getvalue())
+        return {
+            "saved_path": out_path,
+            "filename": os.path.basename(out_path),
+            "counts": {
+                "pyqs": len(pyq_items),
+                "formulas": len(formula_items),
+                "notes": len(note_items),
+                "highlights": sum(len(v) for _p, v in hl_by_page),
+                "pages": page_num,
+            },
+        }
+
+    # Interactive Self-Contained HTML Export (animated highlights + clickable PYQ outlines)
+    def export_interactive_html_dialog(self, payload: dict) -> dict:
+        if self._window is None or not self._pdf_path:
+            return {"error": "No PDF loaded."}
+        base, _ext = os.path.splitext(os.path.basename(self._pdf_path))
+        result = self._window.create_file_dialog(
+            webview.FileDialog.SAVE,
+            directory=os.path.dirname(self._pdf_path),
+            save_filename=f"{base}_Interactive.html",
+            file_types=("HTML Files (*.html)",),
+        )
+        if not result:
+            return {}
+        out_path = result[0] if isinstance(result, (list, tuple)) else result
+        if not out_path.lower().endswith(".html"):
+            out_path += ".html"
+        return self.export_interactive_html(out_path, payload)
+
+    def export_interactive_html(self, out_path: str, payload: dict) -> dict:
+        with self._doc_lock:
+            if self._doc is None:
+                return {"error": "No PDF loaded."}
+            doc_name = os.path.basename(self._pdf_path or "SpectraStudy.pdf")
+            total_pages = len(self._doc)
+            pages_json = []
+            for idx in range(total_pages):
+                page = self._doc[idx]
+                try:
+                    pw, ph = float(page.get_width()), float(page.get_height())
+                    scale = 1.45 if total_pages <= 20 else 1.2
+                    pil_img = page.render(scale=scale, draw_annots=False, may_draw_forms=False).to_pil().convert("RGB")
+                finally:
+                    page.close()
+                ib = io.BytesIO()
+                pil_img.save(ib, format="JPEG", quality=80, optimize=True)
+                b64 = base64.b64encode(ib.getvalue()).decode("ascii")
+                pages_json.append({
+                    "index": idx,
+                    "w": round(pw, 1),
+                    "h": round(ph, 1),
+                    "img": f"data:image/jpeg;base64,{b64}",
+                })
+
+        export_data = {
+            "title": doc_name,
+            "opacity": max(0.12, min(0.85, float(payload.get("opacity", 0.38)))),
+            "swatches": payload.get("swatches") or [],
+            "highlights": payload.get("highlights") or {},
+            "annots": payload.get("annots") or {},
+            "pages": pages_json,
+        }
+        safe_title = html_lib.escape(doc_name)
+        safe_json = json.dumps(export_data).replace("</", "<\\/")
+        doc_html = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>{safe_title} — SpectraStudy Interactive Notes</title>
+<style>
+  :root {{ --op: {export_data['opacity']}; --accent: #16a34a; }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: #eef4ef; color: #111827; }}
+  header {{ position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px; padding: 10px 18px; background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid #d1e3d6; flex-wrap: wrap; }}
+  .title {{ font-weight: 700; font-size: 14px; margin-right: auto; }}
+  button, select {{ border: 1px solid #cbd5e1; background: #fff; color: #111827; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }}
+  button.on {{ background: #dcfce7; border-color: #16a34a; color: #166534; }}
+  .pages {{ display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 20px 14px 48px; }}
+  .pg {{ position: relative; background: #fff; border-radius: 6px; box-shadow: 0 8px 28px rgba(15,23,42,0.12); overflow: hidden; }}
+  .pg img {{ width: 100%; height: 100%; display: block; }}
+  .layer {{ position: absolute; inset: 0; pointer-events: none; }}
+  .hl-layer {{ mix-blend-mode: multiply; }}
+  .hl {{ position: absolute; border-radius: 2px; opacity: var(--op); transform-origin: left center; }}
+  body.anim .hl {{ animation: sweep 0.55s cubic-bezier(.22,1,.36,1) both; }}
+  @keyframes sweep {{ from {{ transform: scaleX(0); opacity: 0; }} to {{ transform: scaleX(1); opacity: var(--op); }} }}
+  .ul {{ position: absolute; border-bottom: 2px solid; }}
+  .st {{ position: absolute; display: flex; align-items: center; }}
+  .st::after {{ content: ''; display: block; width: 100%; height: 2px; background: currentColor; }}
+  .formula {{ position: absolute; border: 1.6px solid #dc2626; border-radius: 3px; }}
+  .pyq-ol {{ position: absolute; border: 1.5px dashed #e11d48; border-radius: 3px; background: rgba(225,29,72,0.05); transition: all .15s ease; }}
+  .pyq-ol.active {{ border: 2px solid #e11d48; background: rgba(225,29,72,0.14); box-shadow: 0 0 0 3px rgba(225,29,72,0.22); }}
+  body.anim .pyq-ol.active {{ animation: pulse 1.1s ease-in-out infinite; }}
+  @keyframes pulse {{ 0%,100% {{ box-shadow: 0 0 0 2px rgba(225,29,72,0.20); }} 50% {{ box-shadow: 0 0 0 5px rgba(225,29,72,0.34); }} }}
+  .pyq-b {{ position: absolute; pointer-events: auto; cursor: pointer; background: #fff1f2; border: 1px solid #e11d48; color: #be123c; font-weight: 700; font-size: 9px; padding: 2px 4px; border-radius: 3px; text-align: center; white-space: pre-line; box-shadow: 0 1px 4px rgba(225,29,72,.18); transition: transform .12s ease; }}
+  .pyq-b:hover, .pyq-b.active {{ transform: scale(1.07); background: #ffe4e6; }}
+  .fc {{ position: absolute; background: #faf5ff; border: 1px solid #7e22ce; color: #581c87; border-radius: 5px; padding: 4px 6px; font-size: 10px; line-height: 1.25; white-space: pre-wrap; box-shadow: 0 3px 10px rgba(15,23,42,.12); }}
+  .fc.mnem {{ background: #fff7ed; border-color: #c2410c; color: #9a3412; }}
+  body.anim .fc, body.anim .formula {{ animation: pop .35s ease both; }}
+  @keyframes pop {{ from {{ opacity: 0; transform: translateY(5px) scale(.98); }} to {{ opacity: 1; transform: none; }} }}
+  .tb {{ position: absolute; padding: 4px 6px; font-size: 11px; line-height: 1.3; white-space: pre-wrap; border-radius: 4px; border: 1px solid rgba(15,23,42,.15); }}
+  svg.ink {{ position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }}
+</style>
+</head>
+<body class="anim">
+<header>
+  <span class="title">{safe_title}</span>
+  <select id="catFilter"><option value="">All Categories</option></select>
+  <button id="animBtn" class="on" type="button">Animations: ON</button>
+  <button id="replayBtn" type="button">Replay Sweep</button>
+  <button id="zoomOut" type="button">−</button>
+  <span id="zoomLbl" style="font-size:12px;font-weight:600;">100%</span>
+  <button id="zoomIn" type="button">+</button>
+</header>
+<div class="pages" id="pages"></div>
+<script>
+const DATA = {safe_json};
+let zoom = 1.0, filterCid = '';
+const sel = document.getElementById('catFilter');
+for (const sw of DATA.swatches) {{
+  const o = document.createElement('option');
+  o.value = sw.id; o.textContent = sw.label; sel.appendChild(o);
+}}
+function render() {{
+  const root = document.getElementById('pages');
+  root.innerHTML = '';
+  document.getElementById('zoomLbl').textContent = Math.round(zoom * 100) + '%';
+  for (const p of DATA.pages) {{
+    const wPx = Math.round(780 * zoom), hPx = Math.round((p.h / p.w) * wPx);
+    const pg = document.createElement('div');
+    pg.className = 'pg'; pg.style.width = wPx + 'px'; pg.style.height = hPx + 'px';
+    const img = document.createElement('img'); img.src = p.img; pg.appendChild(img);
+    const hlL = document.createElement('div'); hlL.className = 'layer hl-layer'; pg.appendChild(hlL);
+    const anL = document.createElement('div'); anL.className = 'layer'; pg.appendChild(anL);
+    (DATA.highlights[String(p.index)] || []).forEach((h, hi) => {{
+      if (filterCid && h.colorId !== filterCid) return;
+      (h.rects || []).forEach(r => {{
+        const d = document.createElement('div'); d.className = 'hl';
+        d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;background:${{h.colorHex}};animation-delay:${{Math.min(hi*35,600)}}ms;`;
+        hlL.appendChild(d);
+      }});
+    }});
+    const a = DATA.annots[String(p.index)] || {{}};
+    (a.underlines || []).forEach(u => (u.rects || []).forEach(r => {{
+      const d = document.createElement('div'); d.className = 'ul';
+      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;border-color:${{u.colorHex}};`;
+      anL.appendChild(d);
+    }}));
+    (a.strikethroughs || []).forEach(u => (u.rects || []).forEach(r => {{
+      const d = document.createElement('div'); d.className = 'st';
+      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;color:${{u.colorHex}};`;
+      anL.appendChild(d);
+    }}));
+    (a.formulas || []).forEach(r => {{
+      const d = document.createElement('div'); d.className = 'formula';
+      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;`;
+      anL.appendChild(d);
+    }});
+    (a.pyqs || []).forEach((q, qi) => {{
+      const toggle = on => anL.querySelectorAll(`[data-qi="${{qi}}"]`).forEach(el => el.classList.toggle('active', on));
+      (q.lineRects || []).forEach(r => {{
+        const ol = document.createElement('div'); ol.className = 'pyq-ol'; ol.dataset.qi = qi;
+        ol.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;`;
+        anL.appendChild(ol);
+      }});
+      const b = document.createElement('div'); b.className = 'pyq-b'; b.dataset.qi = qi; b.textContent = q.text || 'PYQ';
+      b.style.cssText = `left:${{q.rect[0]*100}}%;top:${{q.rect[1]*100}}%;width:${{(q.rect[2]-q.rect[0])*100}}%;`;
+      b.onmouseenter = () => toggle(true); b.onmouseleave = () => toggle(false);
+      b.onclick = () => {{ toggle(true); const ol = anL.querySelector(`.pyq-ol[data-qi="${{qi}}"]`); if (ol) ol.scrollIntoView({{behavior:'smooth',block:'center'}}); setTimeout(()=>toggle(false),1600); }};
+      anL.appendChild(b);
+    }});
+    (a.flowcharts || []).forEach(f => {{
+      const c = document.createElement('div'); c.className = 'fc' + (f.noteType === 'mnemonic' ? ' mnem' : '');
+      c.textContent = f.text || '';
+      c.style.cssText = `left:${{f.rect[0]*100}}%;top:${{f.rect[1]*100}}%;width:${{(f.rect[2]-f.rect[0])*100}}%;`;
+      anL.appendChild(c);
+    }});
+    (a.textboxes || []).forEach(tb => {{
+      const t = document.createElement('div'); t.className = 'tb'; t.textContent = tb.text || '';
+      t.style.cssText = `left:${{tb.rect[0]*100}}%;top:${{tb.rect[1]*100}}%;width:${{(tb.rect[2]-tb.rect[0])*100}}%;color:${{tb.colorHex||'#111827'}};background:${{tb.bgHex||'#fffdf5'}};`;
+      anL.appendChild(t);
+    }});
+    if ((a.penStrokes || []).length) {{
+      const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 100 100'); svg.setAttribute('preserveAspectRatio','none'); svg.classList.add('ink');
+      a.penStrokes.forEach(s => {{
+        const pl = document.createElementNS('http://www.w3.org/2000/svg','polyline');
+        pl.setAttribute('fill','none'); pl.setAttribute('stroke', s.colorHex || '#0ea5e9');
+        pl.setAttribute('stroke-width', String((s.width || 2) * 0.16)); pl.setAttribute('stroke-linecap','round');
+        pl.setAttribute('stroke-linejoin','round');
+        pl.setAttribute('points', (s.pts||[]).map(pt=>`${{pt[0]*100}},${{pt[1]*100}}`).join(' '));
+        svg.appendChild(pl);
+      }});
+      anL.appendChild(svg);
+    }}
+    root.appendChild(pg);
+  }}
+}}
+sel.onchange = () => {{ filterCid = sel.value; render(); }};
+document.getElementById('animBtn').onclick = (e) => {{ const on = document.body.classList.toggle('anim'); e.target.classList.toggle('on', on); e.target.textContent = 'Animations: ' + (on ? 'ON' : 'OFF'); }};
+document.getElementById('replayBtn').onclick = () => {{ document.body.classList.add('anim'); render(); }};
+document.getElementById('zoomIn').onclick = () => {{ zoom = Math.min(2.0, zoom + 0.15); render(); }};
+document.getElementById('zoomOut').onclick = () => {{ zoom = Math.max(0.55, zoom - 0.15); render(); }};
+render();
+</script>
+</body>
+</html>"""
+        Path(out_path).write_text(doc_html, encoding="utf-8")
+        return {
+            "saved_path": out_path,
+            "filename": os.path.basename(out_path),
+            "pages": len(pages_json),
+            "size_bytes": Path(out_path).stat().st_size,
+        }
 
 
 def main() -> None:

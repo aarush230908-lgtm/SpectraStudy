@@ -8,9 +8,9 @@ SpectraStudy is a minimalist, laptop-first desktop PDF reader and AI-assisted st
 - **Animated Launch Screen:** Crisp pure-white splash screen playing `assets/launch_animation.mp4` once on startup with graceful logo fallback.
 - **5-Zone Laptop Workspace (1280×720 to 1920×1080):**
   - **Top Toolbar (52px):** SpectraStudy icon + wordmark, Open/Chapter switcher, page navigation, zoom + Fit Width, Find (`Ctrl+F`), **Auto-Highlight with AI**, Theme Studio pill (`T`), Focus Mode (`F`), and sidebar toggles (`[` / `]`).
-  - **Left Sidebar (224px):** Tabbed **Thumbnails** and **Outline / Bookmarks** navigation, plus **`+ Pages`** (insert study pages or remove the current page) and **Library** in the footer.
-  - **Center PDF Viewport:** Multi-page scrollable canvas with manual drag-to-highlight, click/right-click highlight popover (switch color/category, **`+ PYQ`** tag, or delete), **interactive NEET PYQ NCERT-line outlines**, floating Find bar, editable Text Boxes, and movable flowcharts.
-  - **Right Inspector (288px):** 10 customizable highlight categories (click to activate, live color picker, click-to-rename label, visibility toggle, live count badge) plus opacity slider, Undo/Redo, **Save**, **Export PDF**, **Set AI Key**, and version/update check.
+  - **Left Sidebar (224px):** Tabbed **Thumbnails** (drag-and-drop or `▲`/`▼` to reorder pages), **Outline / Bookmarks**, and **`AI Clear`** (one-click removal of AI highlights, PYQ tags/outlines & boxes + **`Fix All Highlights & Layers`** glitch repair), plus **`+ Pages`** (insert study pages or remove the current page) and **Library** in the footer.
+  - **Center PDF Viewport:** Multi-page scrollable canvas with manual drag-to-highlight, **Freehand Pen / Underline / Strikethrough** tools, click/right-click highlight popover (switch color/category, **`+ PYQ`** tag, or delete), **interactive NEET PYQ NCERT-line outlines**, **in-app PDF animations** (marker sweep-in, PYQ pulse, card pop-in), floating Find bar, editable Text Boxes, and movable flowcharts.
+  - **Right Inspector (288px):** 10 customizable highlight categories (click to activate, live color picker, click-to-rename label, visibility toggle, live count badge), `Highlight | Auto | Text | Erase` and `Pen | Underline | Strike` tool rows, Undo/Redo, opacity slider, **`Anim` toggle**, **Save**, **Export PDF**, **Set AI Key** (with **`Test Key`** connection check), and version/update check.
   - **Bottom Status Bar (26px):** Page count, zoom %, active highlighter category, total highlights, auto-save status, Rules, About & Legal, and Keyboard Shortcuts (`?`).
 - **Multi-Provider AI Auto-Highlight (Single Local API Key):** Choose **Google Gemini**, **OpenAI (GPT)**, **Anthropic Claude**, **Groq**, **OpenRouter**, or **Custom / Local (OpenAI-Compatible)** endpoints (such as Ollama, LM Studio, or DeepSeek). Strictly stores **only 1 API key** locally at a time (no multi-key vault or automatic key rotation), clears stale Base URLs when switching providers, and auto-normalizes `http://` / `https://` schemes.
 - **NEET PYQ NCERT-Line Outlining:**
@@ -19,7 +19,20 @@ SpectraStudy is a minimalist, laptop-first desktop PDF reader and AI-assisted st
   - Tag manual highlights anytime via **`+ PYQ`** in the highlight popover.
   - Exports ISO-32000 dashed `/Square` outline annotations with full `/AP /N` appearance streams so badges and outlines render in Chrome, Edge, Adobe Acrobat, Preview, and Foxit, and re-links them cleanly when reopening exported PDFs.
 - **Clear `11001` Network/DNS Errors & Reliable Auto-Updates:** Friendly troubleshooting messages for DNS / Winsock `11001` / connectivity errors across AI calls and update checks, plus fixed GitHub Releases update detection (`update_available` / `latest_version`).
+- **Export Options (File / Open Menu):**
+  - **Export Annotated PDF:** Full ISO-32000 `/AP /N` streams for highlights, dashed PYQ line outlines, formula boxes, flowcharts, text boxes, **`/Ink` pen strokes**, **`/Underline`**, and **`/StrikeOut`** markups.
+  - **Export Revision Sheet (PDF):** 1-click printable cheat sheet (ReportLab + PDFium word extraction, zero extra API calls) compiling **NEET PYQ Lines**, **Formulas**, **Flowcharts / Mnemonics / Notes**, and **Highlighted Key Points**.
+  - **Export Interactive HTML:** Single self-contained `.html` file with embedded page images, animated highlight sweep (**`Replay Sweep`** & **`Animations: ON/OFF`**), category filter, zoom controls, clickable/hoverable PYQ outlines, and all markups for easy sharing.
 - **Live 8-Color UI Theme Studio (`T`):** Default **Spring Green** plus 7 bright presets (**Sky Cerulean**, **Sakura Rose**, **Apricot Sun**, **Lavender Bloom**, **Mint Teal**, **Coral Punch**, **Indigo Mist**), custom Hue/Saturation/Hex controls, Chrome Tint Intensity (`Crisp White` / `Soft Tint` / `Lush Tint`), and Viewport Desk Surface (`Match Theme` / `Cool Neutral` / `Warm Paper`). All settings persist locally in `~/.spectrastudy_config.json`.
+
+## What's New in v2.2.0
+- Added **`AI Clear` Left Sidebar tab** (`All Pages` / `This Page` scope, live counts, `Include imported PDF highlights`, one-click removal of AI highlights / PYQ tags & outlines / formula & flowchart boxes, full `Ctrl+Z` / `Ctrl+Y` undo/redo).
+- Added **`Fix All Highlights & Layers`** glitch repair (clamps/swaps inverted rects, drops corrupt `NaN`/empty items, merges duplicate stacked highlights/boxes/PYQs, syncs colors & IDs, unhides hidden categories, resets out-of-range opacity, refreshes PDF layers).
+- Added **`Test Key`** button inside **Set AI Key** to verify provider, API key, model & Base URL before highlighting.
+- Added **in-app PDF animations** (marker sweep-in, PYQ pulse, card pop-in) with persistent **`Anim`** toggle.
+- Added **Freehand Pen, Underline & Strikethrough** tools with click-to-erase, Undo/Redo, and ISO-32000 `/Ink` / `/Underline` / `/StrikeOut` `/AP` PDF export.
+- Added **PDF page reordering** via drag-and-drop thumbnails and `▲` / `▼` buttons (auto-remaps highlights & annotations).
+- Added **1-Click Revision Sheet PDF Export** (zero extra API calls) and **Interactive HTML Export** (animated clickable PYQ outlines for sharing).
 
 ## What's New in v2.1.0
 - Added **multi-provider AI support** (Gemini, OpenAI, Anthropic Claude, Groq, OpenRouter, Custom/Local OpenAI-compatible) while keeping **only 1 local API key**.
