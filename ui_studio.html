@@ -1196,9 +1196,23 @@
     body.anims-on .pyq-line-outline.is-active {
       animation: pyqPulse 1.05s ease-in-out infinite;
     }
+    body.anims-on .pyq-line-outline.jee.is-active {
+      animation: pyqPulseJee 1.05s ease-in-out infinite;
+    }
+    body.anims-on .pyq-line-outline.both.is-active {
+      animation: pyqPulseBoth 1.05s ease-in-out infinite;
+    }
     @keyframes pyqPulse {
       0%, 100% { box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.22); }
       50% { box-shadow: 0 0 0 4.5px rgba(225, 29, 72, 0.36); }
+    }
+    @keyframes pyqPulseJee {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.22); }
+      50% { box-shadow: 0 0 0 4.5px rgba(37, 99, 235, 0.36); }
+    }
+    @keyframes pyqPulseBoth {
+      0%, 100% { box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.22); }
+      50% { box-shadow: 0 0 0 4.5px rgba(124, 58, 237, 0.36); }
     }
     body.anims-on .margin-card.anim-in,
     body.anims-on .formula-rect.anim-in {
@@ -1335,6 +1349,24 @@
       box-shadow: 0 0 0 2px rgba(225, 29, 72, 0.24);
       z-index: 4;
     }
+    .pyq-line-outline.jee {
+      border-color: #2563eb;
+      background: rgba(37, 99, 235, 0.045);
+    }
+    .pyq-line-outline.jee.is-active {
+      border-color: #2563eb;
+      background: rgba(37, 99, 235, 0.13);
+      box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.24);
+    }
+    .pyq-line-outline.both {
+      border-color: #7c3aed;
+      background: rgba(124, 58, 237, 0.045);
+    }
+    .pyq-line-outline.both.is-active {
+      border-color: #7c3aed;
+      background: rgba(124, 58, 237, 0.13);
+      box-shadow: 0 0 0 2px rgba(124, 58, 237, 0.24);
+    }
     .pyq-badge {
       position: absolute;
       min-width: 36px;
@@ -1358,6 +1390,26 @@
       background: #ffe4e6;
       box-shadow: 0 2px 10px rgba(225, 29, 72, 0.34);
       z-index: 6;
+    }
+    .pyq-badge.jee {
+      background: #eff6ff;
+      border-color: #2563eb;
+      color: #1d4ed8;
+      box-shadow: 0 1px 4px rgba(37, 99, 235, 0.15);
+    }
+    .pyq-badge.jee.is-active {
+      background: #dbeafe;
+      box-shadow: 0 2px 10px rgba(37, 99, 235, 0.34);
+    }
+    .pyq-badge.both {
+      background: #f5f3ff;
+      border-color: #7c3aed;
+      color: #6d28d9;
+      box-shadow: 0 1px 4px rgba(124, 58, 237, 0.15);
+    }
+    .pyq-badge.both.is-active {
+      background: #ede9fe;
+      box-shadow: 0 2px 10px rgba(124, 58, 237, 0.34);
     }
     .margin-card {
       position: absolute;
@@ -2538,6 +2590,9 @@
     <button class="pop-menu-btn" id="menuInteractiveHtmlBtn" type="button" disabled>
       <span>Export Interactive HTML...</span>
     </button>
+    <button class="pop-menu-btn" id="menuOpenExportsBtn" type="button">
+      <span>Open SpectraStudy Exports Folder</span>
+    </button>
     <button class="pop-menu-btn" id="menuShelfBtn" type="button">
       <span>View All Study Books</span>
     </button>
@@ -2626,13 +2681,19 @@
     <div class="notice-amber">
       <b>Notice:</b> Only 1 API key is stored, <b>locally on this PC only</b> (<code>~/.spectrastudy_config.json</code>, plaintext) — never sent to the developer or GitHub. Follow your chosen AI provider's Terms (18+ or parental consent). Only page text is sent when you start Auto-Highlight. <b>AI highlights, PYQ tags &amp; flowcharts can make mistakes</b> — always verify with your textbook.
     </div>
+    <select class="pop-input" id="modelSelect"></select>
     <div style="display:flex;gap:6px;">
-      <select class="pop-input" id="modelSelect"></select>
-      <select class="pop-input" id="subjectSelect" style="max-width:128px;">
+      <select class="pop-input" id="subjectSelect">
         <option value="Auto (NCERT)">Auto (General)</option>
         <option value="Biology">Biology</option>
         <option value="Chemistry">Chemistry</option>
         <option value="Physics">Physics</option>
+      </select>
+      <select class="pop-input" id="examFocusSelect" title="PYQ exam tagging mode (Chemistry &amp; Physics support JEE Main automatically)">
+        <option value="auto">PYQ: Auto (by Subject)</option>
+        <option value="neet">PYQ: NEET Only</option>
+        <option value="jee">PYQ: JEE Main Only</option>
+        <option value="both">PYQ: NEET + JEE Main</option>
       </select>
     </div>
     <input class="pop-input" id="customModelInput" type="text" placeholder="Enter custom model ID..." style="display:none;" />
@@ -3195,6 +3256,9 @@
       syncProviderModels(state.provider, cfg.model_name || "");
       updateKeyStatusUI();
       if (cfg.subject) document.getElementById("subjectSelect").value = cfg.subject;
+      if (cfg.exam_focus && ["auto", "neet", "jee", "both"].includes(cfg.exam_focus)) {
+        document.getElementById("examFocusSelect").value = cfg.exam_focus;
+      }
       if (cfg.color_mode) document.getElementById("colorModeSelect").value = cfg.color_mode;
       if (typeof cfg.opt_pyq_tags === "boolean") document.getElementById("optPyq").checked = cfg.opt_pyq_tags;
       if (typeof cfg.opt_formula_boxes === "boolean") document.getElementById("optFormula").checked = cfg.opt_formula_boxes;
@@ -3582,7 +3646,7 @@
       updateStatusBar();
       setTimeout(() => goToPage(startPage, false), 40);
       if (res.restored) showToast(`Resumed at Page ${startPage}`);
-      scheduleAutoSave();
+      else scheduleAutoSave();
     }
 
     // =========================================================================
@@ -4054,6 +4118,7 @@
       const pop = document.getElementById("hlPopover");
       const curCid = resolveCategoryIdForHighlight(item);
       pop.innerHTML = "";
+      pop.style.flexWrap = "";
       for (const sw of state.swatches) {
         const dot = document.createElement("button");
         dot.type = "button";
@@ -4076,16 +4141,36 @@
       pyqBtn.className = "hl-pop-del";
       pyqBtn.style.color = "#be123c";
       pyqBtn.textContent = "+ PYQ";
-      pyqBtn.title = "Attach NEET PYQ badge & outline these lines";
+      pyqBtn.title = "Attach NEET or JEE Main PYQ badge & outline these lines";
       pyqBtn.onclick = (e) => {
         e.stopPropagation();
         pop.innerHTML = "";
+        pop.style.flexWrap = "wrap";
+        const efVal = (document.getElementById("examFocusSelect")?.value || "auto").toLowerCase();
+        const subjVal = (document.getElementById("subjectSelect")?.value || "").toLowerCase();
+        const defaultPrefix = (efVal === "jee" || (efVal === "auto" && (subjVal === "chemistry" || subjVal === "physics"))) ? "JEE Main " : "NEET ";
+        const chipRow = document.createElement("div");
+        chipRow.style.cssText = "display:flex;gap:4px;align-items:center;";
         const inp = document.createElement("input");
         inp.type = "text";
         inp.className = "pop-input";
-        inp.placeholder = "e.g. NEET 2024";
-        inp.value = "NEET ";
-        inp.style.cssText = "width:128px;height:26px;font-size:11.5px;padding:0 7px;";
+        inp.placeholder = "NEET 2024 / JEE Main 2024";
+        inp.value = defaultPrefix;
+        inp.style.cssText = "width:142px;height:26px;font-size:11.5px;padding:0 7px;";
+        [["NEET ", "#be123c", "#fff1f2", "#e11d48"], ["JEE Main ", "#1d4ed8", "#eff6ff", "#2563eb"]].forEach(([prefix, fg, bg, bd]) => {
+          const ch = document.createElement("button");
+          ch.type = "button";
+          ch.textContent = prefix.trim();
+          ch.style.cssText = `height:22px;padding:0 7px;border-radius:999px;font-size:10.5px;font-weight:700;cursor:pointer;color:${fg};background:${bg};border:1px solid ${bd};`;
+          ch.onclick = (ce) => {
+            ce.stopPropagation();
+            const yr = inp.value.replace(/^(NEET|AIPMT|JEE\s*Main?)\s*/i, "").trim();
+            inp.value = prefix + yr;
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+          };
+          chipRow.appendChild(ch);
+        });
         const okBtn = document.createElement("button");
         okBtn.type = "button";
         okBtn.className = "btn btn-accent";
@@ -4101,6 +4186,7 @@
           else if (ke.key === "Escape") { ke.preventDefault(); closeHlPopover(); }
         };
         okBtn.onclick = (ce) => { ce.stopPropagation(); commitPyq(); };
+        pop.appendChild(chipRow);
         pop.appendChild(inp);
         pop.appendChild(okBtn);
         inp.focus();
@@ -4298,6 +4384,17 @@
       }
     });
 
+    function classifyPyqExam(pyqObj) {
+      const explicit = String(pyqObj?.exam || "").toLowerCase();
+      if (explicit === "jee" || explicit === "both" || explicit === "neet") return explicit;
+      const u = String(pyqObj?.text || "").toUpperCase();
+      const hasJee = u.includes("JEE");
+      const hasNeet = u.includes("NEET") || u.includes("AIPMT");
+      if (hasJee && hasNeet) return "both";
+      if (hasJee) return "jee";
+      return "neet";
+    }
+
     function addManualPyqTag(pageIdx, rawRects, labelText) {
       if (!rawRects || !rawRects.length) return;
       if (!state.annots[pageIdx]) state.annots[pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [] };
@@ -4323,10 +4420,12 @@
         if (!hit) break;
         y0 = clamp(y0 + h + 0.004, 0.02, 0.95);
       }
+      const cleanLabel = labelText.trim();
       const pyqObj = {
         rect: [round5(x0), round5(y0), round5(x1), round5(y0 + h)],
-        text: labelText.trim(),
+        text: cleanLabel,
         fontsize: 5.6,
+        exam: classifyPyqExam({ text: cleanLabel }),
         lineRects,
       };
       state.annots[pageIdx].pyqs.push(pyqObj);
@@ -4374,10 +4473,13 @@
         layer.appendChild(ck);
       }
       (a.pyqs || []).forEach((p, pyqIdx) => {
+        const exam = classifyPyqExam(p);
+        const exCls = exam === "jee" ? " jee" : (exam === "both" ? " both" : "");
+        const examTitle = exam === "jee" ? "JEE Main PYQ" : (exam === "both" ? "NEET & JEE Main PYQ" : "NEET PYQ");
         for (const lr of p.lineRects || []) {
           if (!Array.isArray(lr) || lr.length < 4) continue;
           const ol = document.createElement("div");
-          ol.className = "pyq-line-outline";
+          ol.className = "pyq-line-outline" + exCls;
           ol.dataset.pyqIdx = String(pyqIdx);
           ol.style.left = `${lr[0] * 100}%`;
           ol.style.top = `${lr[1] * 100}%`;
@@ -4387,12 +4489,12 @@
         }
         const pr = p.rect;
         const b = document.createElement("div");
-        b.className = "pyq-badge";
+        b.className = "pyq-badge" + exCls;
         b.dataset.pyqIdx = String(pyqIdx);
         b.textContent = p.text || "";
         b.title = (p.lineRects && p.lineRects.length)
-          ? "NEET PYQ — click or hover to highlight NCERT question lines (right-click to remove)"
-          : "NEET PYQ tag (right-click to remove)";
+          ? `${examTitle} — click or hover to highlight NCERT question lines (right-click to remove)`
+          : `${examTitle} tag (right-click to remove)`;
         b.style.left = `${pr[0] * 100}%`;
         b.style.top = `${pr[1] * 100}%`;
         b.style.width = `${(pr[2] - pr[0]) * 100}%`;
@@ -5339,7 +5441,7 @@
         annots: state.annots,
         topicMap: state.topicMap,
         swatches: state.swatches,
-        add_legend: document.getElementById("optLegend").checked,
+        add_legend: isAuto ? false : document.getElementById("optLegend").checked,
       };
     }
 
@@ -5353,7 +5455,9 @@
     async function runAutoSave(isAuto = true) {
       if (!state.pdfPath) return;
       document.getElementById("sbSaveState").textContent = "Saving...";
-      const res = await window.pywebview.api.auto_save_session(buildExportPayload(isAuto));
+      const savePayload = buildExportPayload(isAuto);
+      savePayload.add_legend = false; // Library saves never prepend a legend page
+      const res = await window.pywebview.api.auto_save_session(savePayload);
       if (res && res.ok) {
         state.savedLibrary = res.library || state.savedLibrary;
         renderRecentMenu();
@@ -5367,21 +5471,21 @@
     async function exportPdfAs() {
       if (!state.pdfPath) return;
       const res = await window.pywebview.api.save_pdf_dialog(buildExportPayload(false));
-      if (res && res.saved_path) showToast(`Exported ${res.filename}`);
+      if (res && res.saved_path) showToast(`Saved to SpectraStudy Exports: ${res.filename}`);
       else if (res && res.error) showToast(res.error);
     }
 
     async function exportRevisionSheet() {
       if (!state.pdfPath) return;
       const res = await window.pywebview.api.export_revision_sheet_dialog(buildExportPayload(false));
-      if (res && res.saved_path) showToast(`Exported Revision Sheet: ${res.filename}`);
+      if (res && res.saved_path) showToast(`Saved to SpectraStudy Exports: ${res.filename}`);
       else if (res && res.error) showToast(res.error);
     }
 
     async function exportInteractiveHtml() {
       if (!state.pdfPath) return;
       const res = await window.pywebview.api.export_interactive_html_dialog(buildExportPayload(false));
-      if (res && res.saved_path) showToast(`Exported Interactive HTML: ${res.filename}`);
+      if (res && res.saved_path) showToast(`Saved to SpectraStudy Exports: ${res.filename}`);
       else if (res && res.error) showToast(res.error);
     }
 
@@ -5402,6 +5506,9 @@
       state.pageSizes = res.page_sizes;
       state.totalPages = res.total_pages;
       state.pageData = {};
+      state.undoStack = [];
+      state.redoStack = [];
+      updateUndoRedoUI();
       buildViewerPages();
       buildThumbnails();
       goToPage(toIdx + 1, false);
@@ -5473,6 +5580,7 @@
         api_base_url: baseUrl,
         model_name: model,
         subject: document.getElementById("subjectSelect").value,
+        exam_focus: document.getElementById("examFocusSelect").value,
         color_mode: document.getElementById("colorModeSelect").value,
         enable_pyq: document.getElementById("optPyq").checked,
         enable_formulas: document.getElementById("optFormula").checked,
@@ -5515,6 +5623,7 @@
         api_base_url: baseUrl,
         model_name: model,
         subject: document.getElementById("subjectSelect").value,
+        exam_focus: document.getElementById("examFocusSelect").value,
         color_mode: document.getElementById("colorModeSelect").value,
         page_range: document.getElementById("pageRangeInput").value.trim(),
         swatches: state.swatches,
@@ -5671,6 +5780,7 @@
     document.getElementById("menuExportBtn").onclick = () => { closeAllPopovers(); exportPdfAs(); };
     document.getElementById("menuRevisionSheetBtn").onclick = () => { closeAllPopovers(); exportRevisionSheet(); };
     document.getElementById("menuInteractiveHtmlBtn").onclick = () => { closeAllPopovers(); exportInteractiveHtml(); };
+    document.getElementById("menuOpenExportsBtn").onclick = async () => { closeAllPopovers(); const r = await window.pywebview.api.open_exports_folder(); if (r && r.ok) showToast("Opened SpectraStudy Exports folder"); else if (r && r.error) showToast(r.error); };
     document.getElementById("menuShelfBtn").onclick = () => showShelfView(true);
     document.getElementById("showShelfBtn").onclick = () => showShelfView(true);
 
@@ -5937,6 +6047,9 @@
         state.highlights = shiftRecordAfterInsert(state.highlights, insIdx);
         state.annots = shiftRecordAfterInsert(state.annots, insIdx);
         state.pageData = {};
+        state.undoStack = [];
+        state.redoStack = [];
+        updateUndoRedoUI();
         document.getElementById("pageTotal").textContent = `/ ${state.totalPages}`;
         buildViewerPages();
         buildThumbnails();
@@ -5956,6 +6069,9 @@
         state.highlights = shiftRecordAfterDelete(state.highlights, delIdx);
         state.annots = shiftRecordAfterDelete(state.annots, delIdx);
         state.pageData = {};
+        state.undoStack = [];
+        state.redoStack = [];
+        updateUndoRedoUI();
         document.getElementById("pageTotal").textContent = `/ ${state.totalPages}`;
         buildViewerPages();
         buildThumbnails();

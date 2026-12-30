@@ -136,10 +136,46 @@ def extract_pdf_outline(reader: PdfReader) -> list[dict]:
 RED_INK = (0.85, 0.08, 0.18)
 PYQ_FILL = (1.00, 0.92, 0.94)
 PYQ_OUTLINE = (0.88, 0.11, 0.28)
+JEE_INK = (0.11, 0.31, 0.85)
+JEE_FILL = (0.93, 0.96, 1.00)
+JEE_OUTLINE = (0.15, 0.39, 0.92)
+BOTH_INK = (0.43, 0.16, 0.85)
+BOTH_FILL = (0.96, 0.95, 1.00)
+BOTH_OUTLINE = (0.49, 0.23, 0.93)
 FLOWCHART_TEXT = (0.35, 0.08, 0.55)
 FLOWCHART_FILL = (0.97, 0.94, 1.00)
 MNEMONIC_TEXT = (0.75, 0.15, 0.10)
 MNEMONIC_FILL = (1.00, 0.95, 0.90)
+
+
+def _classify_pyq_exam(tag_text: str) -> str:
+    upper = str(tag_text or "").upper()
+    has_neet = ("NEET" in upper) or ("AIPMT" in upper)
+    has_jee = "JEE" in upper
+    if has_neet and has_jee:
+        return "both"
+    if has_jee:
+        return "jee"
+    return "neet"
+
+
+def _pyq_palette(exam: str) -> tuple[tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]:
+    ex = str(exam or "neet").lower()
+    if ex == "jee":
+        return JEE_INK, JEE_FILL, JEE_OUTLINE
+    if ex == "both":
+        return BOTH_INK, BOTH_FILL, BOTH_OUTLINE
+    return RED_INK, PYQ_FILL, PYQ_OUTLINE
+
+
+def _resolve_exam_focus(subject: str, exam_focus: str = "auto") -> str:
+    ef = str(exam_focus or "auto").strip().lower()
+    if ef in ("neet", "jee", "both"):
+        return ef
+    subj = str(subject or "").strip().lower()
+    if subj == "biology":
+        return "neet"
+    return "both"
 
 BOOK_PALETTES = [
     ("#1E3A8A", "#00D2FF"),
@@ -492,9 +528,23 @@ def render_legend_page_bytes(payload: dict) -> bytes:
     def ly(y_top: float) -> float:
         return ph - y_top
 
+    logo_path = resource_path("assets/spectrastudy_logo.png")
+    if not logo_path.exists():
+        logo_path = resource_path("assets/spectrastudy_icon.png")
+    title_x = 48.0
+    if logo_path.exists():
+        try:
+            c.drawImage(str(logo_path), 44.0, ly(74.0), width=40.0, height=40.0, preserveAspectRatio=True, mask="auto")
+            title_x = 92.0
+        except Exception:
+            pass
     c.setFillColor(_rl_color((0.04, 0.06, 0.12)))
-    c.setFont("Helvetica-Bold", 18)
-    c.drawString(48, ly(56), "SpectraStudy - Colour Code & Topic Legend")
+    c.setFont("Helvetica-Bold", 17.5)
+    c.drawString(title_x, ly(56), "SpectraStudy - Colour Code & Topic Legend")
+    if logo_path.exists():
+        c.setFillColor(_rl_color((0.35, 0.42, 0.50)))
+        c.setFont("Helvetica", 8.5)
+        c.drawString(title_x, ly(70), "AI Color-Coding PDF Reader for Focused Study")
     swatches_list = payload.get("swatches") or []
     swatch_names = {}
     for sw in swatches_list:
@@ -572,6 +622,26 @@ def render_legend_page_bytes(payload: dict) -> bytes:
         c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
         c.setFont("Helvetica", 10)
         c.drawString(166, ly(y + 1), "Margin badge & rose dashed outline: NCERT line tested in NEET PYQs")
+        y += 22
+        c.setStrokeColor(_rl_color(JEE_INK))
+        c.setFillColor(_rl_color(JEE_FILL))
+        c.setLineWidth(0.6)
+        c.rect(48, ly(y + 5), 60, 16, stroke=1, fill=1)
+        c.setFillColor(_rl_color(JEE_INK))
+        c.setFont("Helvetica-Bold", 6.9)
+        c.drawString(52, ly(y + 1), "JEE Main 2024")
+        c.saveState()
+        c.setStrokeColor(_rl_color(JEE_OUTLINE))
+        c.setLineWidth(1.0)
+        c.setDash(3, 2)
+        c.rect(114, ly(y + 5), 42, 16, stroke=1, fill=0)
+        c.restoreState()
+        c.setFillColor(_rl_color((0.35, 0.35, 0.35)))
+        c.setFont("Helvetica", 7.2)
+        c.drawString(118, ly(y + 1), "NCERT line")
+        c.setFillColor(_rl_color((0.15, 0.15, 0.15)))
+        c.setFont("Helvetica", 10)
+        c.drawString(166, ly(y + 1), "Blue badge & dashed outline: JEE Main PYQs (violet = both)")
         y += 26
     if payload.get("enable_formulas", True):
         c.setStrokeColor(_rl_color(RED_INK))
@@ -646,6 +716,156 @@ def resource_path(filename: str) -> Path:
     """Resolve bundled asset paths for both source and PyInstaller --onefile runs."""
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
     return base / filename
+
+
+def _get_windows_desktop_dir() -> Path:
+    """Resolve the user's real Windows Desktop folder (handles OneDrive redirection)."""
+    if sys.platform == "win32":
+        try:
+            buf = ctypes.create_unicode_buffer(260)
+            if ctypes.windll.shell32.SHGetFolderPathW(0, 0x0010, 0, 0, buf) == 0 and buf.value:
+                return Path(buf.value)
+        except Exception:
+            pass
+    return Path.home() / "Desktop"
+
+
+def _apply_exports_folder_icon(folder: Path) -> None:
+    """Give a Windows folder the custom SpectraStudy folder icon via desktop.ini."""
+    if sys.platform != "win32":
+        return
+    ico_src = resource_path("assets/spectrastudy_folder.ico")
+    if not ico_src.exists():
+        ico_src = resource_path("assets/spectrastudy_icon.ico")
+    if not ico_src.exists():
+        ico_src = resource_path("app_icon.ico")
+    if not ico_src.exists():
+        return
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        ico_dst = folder / "spectrastudy_exports.ico"
+        ini_file = folder / "desktop.ini"
+        changed = False
+        src_bytes = ico_src.read_bytes()
+        if not ico_dst.exists() or ico_dst.read_bytes() != src_bytes:
+            if ico_dst.exists():
+                ctypes.windll.kernel32.SetFileAttributesW(str(ico_dst), 0x80)  # NORMAL
+            ico_dst.write_bytes(src_bytes)
+            ctypes.windll.kernel32.SetFileAttributesW(str(ico_dst), 0x02 | 0x04)  # HIDDEN | SYSTEM
+            changed = True
+        ini_content = (
+            "[.ShellClassInfo]\r\n"
+            "IconResource=spectrastudy_exports.ico,0\r\n"
+            "IconFile=spectrastudy_exports.ico\r\n"
+            "IconIndex=0\r\n"
+            "InfoTip=Exported files from SpectraStudy\r\n"
+        )
+        if not ini_file.exists() or ini_file.read_text(encoding="utf-8", errors="ignore") != ini_content:
+            if ini_file.exists():
+                ctypes.windll.kernel32.SetFileAttributesW(str(ini_file), 0x80)
+            ini_file.write_text(ini_content, encoding="utf-8")
+            ctypes.windll.kernel32.SetFileAttributesW(str(ini_file), 0x02 | 0x04)  # HIDDEN | SYSTEM
+            changed = True
+        # Windows Explorer only reads desktop.ini when folder has Read-Only attribute
+        cur_attr = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
+        if cur_attr != -1 and not (cur_attr & 0x01):
+            ctypes.windll.kernel32.SetFileAttributesW(str(folder), cur_attr | 0x01)
+            changed = True
+        if changed:
+            ctypes.windll.shell32.SHChangeNotify(0x00002000, 0x0005, str(folder), None)  # SHCNE_UPDATEITEM
+    except Exception:
+        pass
+
+
+def get_desktop_exports_dir(ensure_icon: bool = True) -> Path:
+    """Return (and create) the Desktop 'SpectraStudy Exports' folder with custom icon."""
+    exports_dir = _get_windows_desktop_dir() / "SpectraStudy Exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    if ensure_icon:
+        _apply_exports_folder_icon(exports_dir)
+    return exports_dir
+
+
+def _load_asset_data_uri(rel_path: str) -> str:
+    p = resource_path(rel_path)
+    if not p.exists():
+        return ""
+    ext = p.suffix.lower().lstrip(".")
+    mime = "image/png" if ext == "png" else ("image/jpeg" if ext in ("jpg", "jpeg") else "application/octet-stream")
+    return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode('ascii')}"
+
+
+def _is_legend_page_text(text: str) -> bool:
+    low = (text or "").lower()
+    return (
+        "colour code & topic legend" in low
+        and ("spectrastudy" in low or "chroma ncert" in low)
+    )
+
+
+def _strip_leading_legend_pages(raw_bytes: bytes) -> tuple[bytes, int]:
+    """Remove accidental leading SpectraStudy/Chroma NCERT legend page(s) from a library PDF."""
+    try:
+        doc = pdfium.PdfDocument(raw_bytes)
+        drop_count = 0
+        try:
+            total = len(doc)
+            while drop_count < total - 1:
+                pg = doc[drop_count]
+                try:
+                    txt = _pdfium_page_text(pg)[:400]
+                finally:
+                    pg.close()
+                if _is_legend_page_text(txt):
+                    drop_count += 1
+                else:
+                    break
+        finally:
+            doc.close()
+        if drop_count <= 0:
+            return raw_bytes, 0
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        writer = PdfWriter()
+        for i in range(drop_count, len(reader.pages)):
+            writer.add_page(reader.pages[i])
+        out = io.BytesIO()
+        writer.write(out)
+        return out.getvalue(), drop_count
+    except Exception:
+        return raw_bytes, 0
+
+
+def _make_brand_stamp_page(cb_bounds: tuple[float, float, float, float], mb_bounds: tuple[float, float, float, float]):
+    """Create a transparent 1-page ReportLab overlay with a compact bottom-right SpectraStudy logo."""
+    icon_path = resource_path("assets/spectrastudy_icon.png")
+    if not icon_path.exists():
+        return None
+    cb_x0, cb_y0, cb_x1, cb_y1 = cb_bounds
+    mb_w = max(100.0, mb_bounds[2] - mb_bounds[0])
+    mb_h = max(100.0, mb_bounds[3] - mb_bounds[1])
+    buf = io.BytesIO()
+    c = rl_canvas.Canvas(buf, pagesize=(mb_w, mb_h))
+    pill_w, pill_h = 62.0, 14.0
+    ox = cb_x1 - mb_bounds[0] - pill_w - 6.0
+    oy = cb_y0 - mb_bounds[1] + 5.0
+    ox = max(2.0, min(ox, mb_w - pill_w - 2.0))
+    oy = max(2.0, min(oy, mb_h - pill_h - 2.0))
+    c.saveState()
+    c.setFillColor(_rl_color((1.0, 1.0, 1.0), alpha=0.88))
+    c.setStrokeColor(_rl_color((0.80, 0.85, 0.90), alpha=0.90))
+    c.setLineWidth(0.45)
+    c.roundRect(ox, oy, pill_w, pill_h, 3.5, stroke=1, fill=1)
+    try:
+        c.drawImage(str(icon_path), ox + 3.0, oy + 2.0, width=10.0, height=10.0, preserveAspectRatio=True, mask="auto")
+    except Exception:
+        pass
+    c.setFillColor(_rl_color((0.12, 0.16, 0.22)))
+    c.setFont("Helvetica-Bold", 6.2)
+    c.drawString(ox + 15.5, oy + 4.8, "SpectraStudy")
+    c.restoreState()
+    c.showPage()
+    c.save()
+    return PdfReader(io.BytesIO(buf.getvalue())).pages[0]
 
 
 def load_bundled_version_info() -> dict:
@@ -1009,6 +1229,10 @@ class AnnotationItem(BaseModel):
         default="",
         description="NEET/AIPMT PYQ year(s), e.g. 'NEET 2024' or 'NEET 2020, 2024', else ''.",
     )
+    jee_pyq: str = Field(
+        default="",
+        description="JEE Main PYQ year(s) for Chemistry/Physics, e.g. 'JEE Main 2024' or 'JEE Main 2022, 2024', else ''.",
+    )
     is_formula: bool = Field(
         default=False,
         description="True if phrase is a key mathematical or scientific formula/equation.",
@@ -1089,6 +1313,7 @@ def build_system_prompt(
     enable_pyq: bool = True,
     enable_formulas: bool = True,
     enable_flowcharts: bool = True,
+    exam_focus: str = "auto",
 ) -> str:
     color_rules = "\n".join(
         f'   - "{sw["id"]}": {sw["label"]}' for sw in swatches
@@ -1099,11 +1324,42 @@ def build_system_prompt(
         if subject == "Auto (NCERT)"
         else f"NCERT {subject}"
     )
-    pyq_rule = (
-        '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"), using the verbatim NCERT line/statement tested in that question so it is outlined accurately. Set "" only if not PYQ-relevant.'
-        if enable_pyq
-        else '3. Set "neet_pyq" to "" for all items.'
-    )
+    raw_ef = str(exam_focus or "auto").strip().lower()
+    resolved_ef = _resolve_exam_focus(subject, raw_ef)
+    if resolved_ef == "jee":
+        persona_exam = "JEE Main"
+    elif resolved_ef == "both":
+        persona_exam = "NEET UG & JEE Main"
+    else:
+        persona_exam = "NEET UG"
+    if not enable_pyq:
+        pyq_rule = '3. Set "neet_pyq" and "jee_pyq" to "" for all items.'
+        schema_neet_ex = ""
+        schema_jee_ex = ""
+    elif resolved_ef == "jee":
+        pyq_rule = (
+            '3. Mark EVERY high-yield statement, formula, reaction, exception, comparison, or table entry tested in JEE Main PYQs with "jee_pyq" (e.g. "JEE Main 2024" or "JEE Main 2022, 2024"), using the verbatim NCERT line/statement tested in that question. Set "neet_pyq" to "" for all items.'
+        )
+        schema_neet_ex = ""
+        schema_jee_ex = "JEE Main 2024"
+    elif resolved_ef == "both" and subject == "Auto (NCERT)" and raw_ef == "auto":
+        pyq_rule = (
+            '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"). For Chemistry or Physics content, ALSO mark lines tested in JEE Main PYQs with "jee_pyq" (e.g. "JEE Main 2024" or "JEE Main 2022, 2024"); leave "jee_pyq" as "" for Biology-only content.'
+        )
+        schema_neet_ex = "NEET 2024"
+        schema_jee_ex = "JEE Main 2024"
+    elif resolved_ef == "both":
+        pyq_rule = (
+            '3. Mark EVERY high-yield statement, formula, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024") AND every line tested in JEE Main PYQs with "jee_pyq" (e.g. "JEE Main 2024" or "JEE Main 2022, 2024"), using the verbatim NCERT line/statement tested in those questions. Set either field to "" if not relevant to that exam.'
+        )
+        schema_neet_ex = "NEET 2024"
+        schema_jee_ex = "JEE Main 2024"
+    else:
+        pyq_rule = (
+            '3. Mark EVERY high-yield statement, reaction, exception, comparison, or table entry tested in NEET / AIPMT PYQs with "neet_pyq" (e.g. "NEET 2024" or "NEET 2020, 2024"), using the verbatim NCERT line/statement tested in that question so it is outlined accurately. Set "jee_pyq" to "" for all items.'
+        )
+        schema_neet_ex = "NEET 2024"
+        schema_jee_ex = ""
     formula_rule = (
         '4. If the phrase is a key mathematical/scientific formula or equation, set "is_formula" to true. If it defines a variable/symbol, set "is_variable_def" to true.'
         if enable_formulas
@@ -1140,7 +1396,7 @@ def build_system_prompt(
         )
 
     return f"""
-You are an expert NEET UG {subject_note} annotator.
+You are an expert {persona_exam} {subject_note} annotator.
 Given the text of a single NCERT PDF page, identify high-yield phrases to highlight.
 
 Rules:
@@ -1159,7 +1415,8 @@ Return ONLY valid JSON matching this schema:
       "phrase": "exact verbatim text from page",
       "topic": "Short Topic Name",
       "color": "{allowed_keys}",
-      "neet_pyq": "NEET 2024",
+      "neet_pyq": "{schema_neet_ex}",
+      "jee_pyq": "{schema_jee_ex}",
       "is_formula": false,
       "is_variable_def": false
     }}
@@ -1474,7 +1731,22 @@ def wrap_pyq_tag(tag_text: str, max_chars: int = 10) -> tuple[str, int]:
                 lines.append(current + ",")
                 current = p
         lines.append(current)
-        return "\n".join(lines), len(lines)
+        final_lines = []
+        for ln in lines:
+            if len(ln) <= max_chars:
+                final_lines.append(ln)
+            else:
+                cur_w = ""
+                for w in ln.split():
+                    cand_w = f"{cur_w} {w}".strip()
+                    if len(cand_w) <= max_chars or not cur_w:
+                        cur_w = cand_w
+                    else:
+                        final_lines.append(cur_w)
+                        cur_w = w
+                if cur_w:
+                    final_lines.append(cur_w)
+        return "\n".join(final_lines), len(final_lines)
 
     words = clean.split()
     lines, current = [], ""
@@ -2051,6 +2323,7 @@ class HighlightAppAPI:
             "api_base_url": "",
             "model_name": "gemini-3.5-flash-lite",
             "subject": "Auto (NCERT)",
+            "exam_focus": "auto",
             "color_mode": "hybrid",
             "opt_pyq_tags": True,
             "opt_formula_boxes": True,
@@ -2073,6 +2346,7 @@ class HighlightAppAPI:
                     "provider",
                     "api_base_url",
                     "subject",
+                    "exam_focus",
                     "color_mode",
                     "opt_pyq_tags",
                     "opt_formula_boxes",
@@ -2165,6 +2439,7 @@ class HighlightAppAPI:
             "api_base_url": base_url,
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
+            "exam_focus": str(opts.get("exam_focus", "auto")).strip().lower() if str(opts.get("exam_focus", "auto")).strip().lower() in ("auto", "neet", "jee", "both") else "auto",
             "color_mode": str(opts.get("color_mode", "hybrid")),
             "opt_pyq_tags": bool(opts.get("enable_pyq", True)),
             "opt_formula_boxes": bool(opts.get("enable_formulas", True)),
@@ -2564,8 +2839,10 @@ class HighlightAppAPI:
             os.replace(tmp_meta, meta_file)
             self._summary_cache.pop(str(meta_file), None)
 
+        # Never prepend a legend page into the in-app library PDF (that shifts page indices on reopen!)
+        save_payload = {**payload, "add_legend": False}
         if bool(payload.get("is_auto", True)):
-            self._schedule_bg_pdf_export(doc_id, str(in_app_pdf), raw_bytes, src_path, payload)
+            self._schedule_bg_pdf_export(doc_id, str(in_app_pdf), raw_bytes, src_path, save_payload)
         else:
             with self._bg_export_lock:
                 if self._bg_export_pending and self._bg_export_pending[0] == doc_id:
@@ -2573,7 +2850,7 @@ class HighlightAppAPI:
             try:
                 self.export_pdf(
                     str(in_app_pdf),
-                    payload,
+                    save_payload,
                     raw_bytes_override=raw_bytes,
                     src_path_override=src_path,
                     fast_mode=True,
@@ -2667,6 +2944,28 @@ class HighlightAppAPI:
         app_pdf_file = LIBRARY_DIR / f"{doc_id}.pdf"
         if saved_meta and saved_meta.get("has_custom_pages") and app_pdf_file.exists():
             raw_bytes = app_pdf_file.read_bytes()
+
+        # Self-heal any library PDF that accidentally accumulated leading Legend page(s)
+        if saved_meta is not None:
+            cleaned_bytes, stripped_n = _strip_leading_legend_pages(raw_bytes)
+            if stripped_n > 0:
+                raw_bytes = cleaned_bytes
+                try:
+                    tmp_fix = LIBRARY_DIR / f"{doc_id}.{threading.get_ident()}.heal.tmp"
+                    tmp_fix.write_bytes(raw_bytes)
+                    os.replace(tmp_fix, app_pdf_file)
+                    meta_file = LIBRARY_DIR / f"{doc_id}.meta.json"
+                    if meta_file.exists():
+                        m_fix = json.loads(meta_file.read_text(encoding="utf-8"))
+                        with pdfium.PdfDocument(raw_bytes) as _tmp_d:
+                            m_fix["total_pages"] = len(_tmp_d)
+                        saved_meta["total_pages"] = m_fix["total_pages"]
+                        tmp_m = LIBRARY_DIR / f"{doc_id}.{threading.get_ident()}.meta.tmp"
+                        tmp_m.write_text(json.dumps(m_fix), encoding="utf-8")
+                        os.replace(tmp_m, meta_file)
+                        self._summary_cache.pop(str(meta_file), None)
+                except Exception:
+                    pass
 
         eff_path = display_path or path
         with self._doc_lock:
@@ -2778,8 +3077,15 @@ class HighlightAppAPI:
                                         round((max(rv[0], rv[2]) - cb_x0) / cw, 5),
                                         round((cb_y1 - min(rv[1], rv[3])) / ch, 5),
                                     ]
-                                    if ("NEET" in txt.upper() or "AIPMT" in txt.upper()) and (nr[2] - nr[0]) <= 0.16:
-                                        p_ann["pyqs"].append({"rect": nr, "text": txt, "fontsize": 5.6, "lineRects": []})
+                                    txt_u = txt.upper()
+                                    if ("NEET" in txt_u or "AIPMT" in txt_u or "JEE" in txt_u) and (nr[2] - nr[0]) <= 0.16:
+                                        p_ann["pyqs"].append({
+                                            "rect": nr,
+                                            "text": txt,
+                                            "fontsize": 5.6,
+                                            "exam": _classify_pyq_exam(txt),
+                                            "lineRects": [],
+                                        })
                                     elif txt.startswith("[") or "->" in txt:
                                         p_ann["flowcharts"].append({"rect": nr, "text": txt, "noteType": "flowchart"})
                                     else:
@@ -3185,12 +3491,15 @@ class HighlightAppAPI:
         except Exception as exc:
             return {"error": str(exc)}
 
+        ef_raw = str(opts.get("exam_focus", "auto")).strip().lower()
+        exam_focus = ef_raw if ef_raw in ("auto", "neet", "jee", "both") else "auto"
         run_opts = {
             "provider": provider,
             "api_key": api_key,
             "api_base_url": base_url,
             "model_name": model_name,
             "subject": str(opts.get("subject", "Auto (NCERT)")),
+            "exam_focus": exam_focus,
             "color_mode": str(opts.get("color_mode", "hybrid")),
             "target_pages": target_pages,
             "enable_pyq": bool(opts.get("enable_pyq", True)),
@@ -3207,6 +3516,7 @@ class HighlightAppAPI:
             "api_base_url": str(opts.get("api_base_url", "")).strip(),
             "model_name": model_name,
             "subject": run_opts["subject"],
+            "exam_focus": run_opts["exam_focus"],
             "color_mode": run_opts["color_mode"],
             "opt_pyq_tags": run_opts["enable_pyq"],
             "opt_formula_boxes": run_opts["enable_formulas"],
@@ -3376,6 +3686,7 @@ class HighlightAppAPI:
                     enable_pyq=run_opts["enable_pyq"],
                     enable_formulas=run_opts["enable_formulas"],
                     enable_flowcharts=run_opts["enable_flowcharts"],
+                    exam_focus=run_opts.get("exam_focus", "auto"),
                 )
 
                 self._eval(
@@ -3440,7 +3751,34 @@ class HighlightAppAPI:
                             elif topic_name and topic_name.lower() not in topic_color_map:
                                 topic_color_map[topic_name.lower()] = {"id": sw["id"], "hex": sw["hex"], "topic": topic_name}
 
-                            pyq_tag = str(item.get("neet_pyq", "")).strip()
+                            resolved_ef = _resolve_exam_focus(run_opts["subject"], run_opts.get("exam_focus", "auto"))
+                            raw_neet = str(item.get("neet_pyq", "")).strip()
+                            raw_jee = str(item.get("jee_pyq", "")).strip()
+                            pyq_tags_list: list[str] = []
+                            if raw_neet:
+                                rn_u = raw_neet.upper()
+                                rn_has_jee = "JEE" in rn_u
+                                rn_has_neet = ("NEET" in rn_u) or ("AIPMT" in rn_u)
+                                if rn_has_jee and not rn_has_neet:
+                                    if resolved_ef in ("jee", "both"):
+                                        pyq_tags_list.append(raw_neet)
+                                elif rn_has_neet and rn_has_jee:
+                                    if resolved_ef == "both":
+                                        pyq_tags_list.append(raw_neet)
+                                    elif resolved_ef == "jee":
+                                        if raw_jee:
+                                            pyq_tags_list.append(raw_jee if "JEE" in raw_jee.upper() else f"JEE Main {raw_jee}")
+                                    else:
+                                        pyq_tags_list.append(raw_neet)
+                                else:
+                                    if resolved_ef in ("neet", "both"):
+                                        pyq_tags_list.append(raw_neet)
+                            if raw_jee and resolved_ef in ("jee", "both"):
+                                norm_jee = raw_jee if "JEE" in raw_jee.upper() else f"JEE Main {raw_jee}"
+                                if norm_jee.lower() not in [t.lower() for t in pyq_tags_list]:
+                                    pyq_tags_list.append(norm_jee)
+                            pyq_tag = ", ".join(pyq_tags_list)
+                            pyq_exam = _classify_pyq_exam(pyq_tag) if pyq_tag else "neet"
                             is_formula = bool(item.get("is_formula", False))
                             is_var = bool(item.get("is_variable_def", False))
 
@@ -3482,6 +3820,7 @@ class HighlightAppAPI:
                                         ],
                                         "text": wrapped_tag,
                                         "fontsize": fontsize,
+                                        "exam": pyq_exam,
                                         "lineRects": outline_rects_for_phrase(rects, pw, ph),
                                     })
 
@@ -3531,16 +3870,26 @@ class HighlightAppAPI:
             if self._run_token == run_token and not self._closing:
                 self._eval(f"onAiFinished({json.dumps({'error': str(exc)})})")
 
+    def open_exports_folder(self) -> dict:
+        folder = get_desktop_exports_dir(ensure_icon=True)
+        try:
+            if sys.platform == "win32":
+                os.startfile(str(folder))
+            return {"ok": True, "path": str(folder)}
+        except Exception as exc:
+            return {"ok": False, "path": str(folder), "error": str(exc)}
+
     # Save PDF with Standard Open-Source PDF Annotations (pypdf + reportlab, BSD-3-Clause)
     def save_pdf_dialog(self, payload: dict) -> dict:
         if self._window is None or not self._pdf_path:
             return {"error": "No PDF loaded."}
 
+        exports_dir = get_desktop_exports_dir(ensure_icon=True)
         base, ext = os.path.splitext(os.path.basename(self._pdf_path))
         default_name = base if base.endswith("_Highlighted") else f"{base}_Highlighted"
         result = self._window.create_file_dialog(
             webview.FileDialog.SAVE,
-            directory=os.path.dirname(self._pdf_path),
+            directory=str(exports_dir),
             save_filename=f"{default_name}{ext}",
             file_types=("PDF Files (*.pdf)",),
         )
@@ -3573,13 +3922,16 @@ class HighlightAppAPI:
                 raw_bytes = self._pdf_bytes
                 src_path = self._pdf_path
         src_stream = io.BytesIO(raw_bytes) if raw_bytes else open(src_path, "rb")
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         tmp_path = f"{out_path}.{threading.get_ident()}.tmp"
+        stamp_brand = (not fast_mode) and (require_meta_file is None)
+        stamp_cache: dict[tuple[int, int, int, int, int, int, int, int], object] = {}
         try:
             reader = PdfReader(src_stream)
             writer = PdfWriter()
             helv_ref, helvb_ref, gs_ref = _ensure_pdf_annot_resources(writer, opacity)
             offset = 0
-            if payload.get("add_legend"):
+            if payload.get("add_legend") and (not fast_mode) and (require_meta_file is None):
                 leg_bytes = render_legend_page_bytes(payload)
                 leg_reader = PdfReader(io.BytesIO(leg_bytes))
                 writer.add_page(leg_reader.pages[0])
@@ -3597,6 +3949,18 @@ class HighlightAppAPI:
                 cw = max(1.0, cb_x1 - cb_x0)
                 ch = max(1.0, cb_y1 - cb_y0)
                 cb_bounds = (cb_x0, cb_y0, cb_x1, cb_y1)
+                if stamp_brand:
+                    mb = dst_page.mediabox
+                    mb_bounds = (float(mb.left), float(mb.bottom), float(mb.right), float(mb.top))
+                    sk = tuple(int(round(v)) for v in (*cb_bounds, *mb_bounds))
+                    if sk not in stamp_cache:
+                        stamp_cache[sk] = _make_brand_stamp_page(cb_bounds, mb_bounds)
+                    sp = stamp_cache.get(sk)
+                    if sp is not None:
+                        try:
+                            dst_page.merge_page(sp)
+                        except Exception:
+                            pass
 
                 # Clear prior SpectraStudy / legacy ChromaNCERT annotations so edits/deletions persist cleanly
                 annots_ref = dst_page.get("/Annots")
@@ -3686,11 +4050,13 @@ class HighlightAppAPI:
                     pr = p["rect"]
                     fs = float(p.get("fontsize", 5.6))
                     txt_p = sanitize_ascii_pdf_text(p["text"])
+                    pyq_exam = str(p.get("exam") or _classify_pyq_exam(txt_p)).lower()
+                    ink_rgb, fill_rgb, outline_rgb = _pyq_palette(pyq_exam)
                     r_pdf = (cb_x0 + pr[0] * cw, cb_y1 - pr[3] * ch, cb_x0 + pr[2] * cw, cb_y1 - pr[1] * ch)
                     ap_pyq, adj_rect = _make_freetext_ap(
                         writer, txt_p, r_pdf, cb_bounds,
                         helvb_ref, "HelvB", "Helvetica-Bold", fs,
-                        RED_INK, RED_INK, PYQ_FILL, 0.45, align_center=True,
+                        ink_rgb, ink_rgb, fill_rgb, 0.45, align_center=True,
                     )
                     tag = FreeText(
                         text=txt_p,
@@ -3698,11 +4064,11 @@ class HighlightAppAPI:
                         font="Helvetica",
                         bold=True,
                         font_size=f"{fs:.1f}pt",
-                        font_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
-                        border_color=_hex_no_hash(rgb01_to_hex(RED_INK)),
-                        background_color=_hex_no_hash(rgb01_to_hex(PYQ_FILL)),
+                        font_color=_hex_no_hash(rgb01_to_hex(ink_rgb)),
+                        border_color=_hex_no_hash(rgb01_to_hex(ink_rgb)),
+                        background_color=_hex_no_hash(rgb01_to_hex(fill_rgb)),
                     )
-                    tag[NameObject("/DA")] = TextStringObject(f"{RED_INK[0]:.3f} {RED_INK[1]:.3f} {RED_INK[2]:.3f} rg /HelvB {fs:.1f} Tf")
+                    tag[NameObject("/DA")] = TextStringObject(f"{ink_rgb[0]:.3f} {ink_rgb[1]:.3f} {ink_rgb[2]:.3f} rg /HelvB {fs:.1f} Tf")
                     tag[NameObject("/Q")] = NumberObject(1)
                     tag[NameObject("/BS")] = DictionaryObject({NameObject("/W"): FloatObject(0.45)})
                     tag[NameObject("/F")] = NumberObject(4)
@@ -3719,7 +4085,7 @@ class HighlightAppAPI:
                             continue
                         outline_box = Rectangle(
                             rect=RectangleObject((ox0, oy0, ox1, oy1)),
-                            border_color=_hex_no_hash(rgb01_to_hex(PYQ_OUTLINE)),
+                            border_color=_hex_no_hash(rgb01_to_hex(outline_rgb)),
                         )
                         outline_box[NameObject("/BS")] = DictionaryObject({
                             NameObject("/W"): FloatObject(1.15),
@@ -3730,7 +4096,7 @@ class HighlightAppAPI:
                         outline_box[NameObject("/F")] = NumberObject(4)
                         outline_box[NameObject("/Subj")] = TextStringObject("SpectraStudy")
                         ap_pyq_line = _make_square_ap(
-                            writer, ox1 - ox0, oy1 - oy0, PYQ_OUTLINE, 1.15, dash=(3.0, 2.0)
+                            writer, ox1 - ox0, oy1 - oy0, outline_rgb, 1.15, dash=(3.0, 2.0)
                         )
                         outline_box[NameObject("/AP")] = DictionaryObject({NameObject("/N"): ap_pyq_line})
                         writer.add_annotation(page_number=dst_idx, annotation=outline_box)
@@ -3889,10 +4255,11 @@ class HighlightAppAPI:
     def export_revision_sheet_dialog(self, payload: dict) -> dict:
         if self._window is None or not self._pdf_path:
             return {"error": "No PDF loaded."}
+        exports_dir = get_desktop_exports_dir(ensure_icon=True)
         base, _ext = os.path.splitext(os.path.basename(self._pdf_path))
         result = self._window.create_file_dialog(
             webview.FileDialog.SAVE,
-            directory=os.path.dirname(self._pdf_path),
+            directory=str(exports_dir),
             save_filename=f"{base}_Revision_Sheet.pdf",
             file_types=("PDF Files (*.pdf)",),
         )
@@ -3914,7 +4281,7 @@ class HighlightAppAPI:
             swatches = payload.get("swatches") or []
             sw_labels = {str(s.get("id", "")): str(s.get("label", "Highlight")) for s in swatches}
 
-            pyq_items: list[tuple[int, str, str]] = []
+            pyq_items: list[tuple[int, str, str, str]] = []
             formula_items: list[tuple[int, str]] = []
             note_items: list[tuple[int, str, str]] = []
             hl_by_page: list[tuple[int, list[tuple[str, str, str]]]] = []
@@ -3933,8 +4300,9 @@ class HighlightAppAPI:
 
                 for pq in (p_ann.get("pyqs") or []):
                     tag = sanitize_ascii_pdf_text(str(pq.get("text", "")).replace("\n", " ").strip()) or "PYQ"
+                    exam = str(pq.get("exam") or _classify_pyq_exam(tag)).lower()
                     ltxt = sanitize_ascii_pdf_text(_extract_words_text_in_rects(words, pq.get("lineRects") or [], cw, ch))
-                    pyq_items.append((p_idx + 1, tag, ltxt or "(See highlighted line on page)"))
+                    pyq_items.append((p_idx + 1, tag, ltxt or "(See highlighted line on page)", exam))
 
                 for fr in (p_ann.get("formulas") or []):
                     ftxt = sanitize_ascii_pdf_text(_extract_words_text_in_rects(words, [fr], cw, ch))
@@ -3968,12 +4336,23 @@ class HighlightAppAPI:
         c = rl_canvas.Canvas(buf, pagesize=(pw, ph))
         y_top = 48.0
         page_num = 1
+        logo_path = resource_path("assets/spectrastudy_logo.png")
+        icon_path = resource_path("assets/spectrastudy_icon.png")
+
+        def draw_footer() -> None:
+            if icon_path.exists():
+                try:
+                    c.drawImage(str(icon_path), margin_x, 20.0, width=10.5, height=10.5, preserveAspectRatio=True, mask="auto")
+                except Exception:
+                    pass
+            c.setFillColor(_rl_color((0.40, 0.46, 0.54)))
+            c.setFont("Helvetica", 7.8)
+            c.drawString(margin_x + (14.0 if icon_path.exists() else 0.0), 22.5, "SpectraStudy")
+            c.drawRightString(pw - margin_x, 22.5, f"SpectraStudy Revision Sheet  |  Page {page_num}")
 
         def new_page() -> None:
             nonlocal y_top, page_num
-            c.setFillColor(_rl_color((0.45, 0.50, 0.58)))
-            c.setFont("Helvetica", 7.8)
-            c.drawRightString(pw - margin_x, 24, f"SpectraStudy Revision Sheet  |  Page {page_num}")
+            draw_footer()
             c.showPage()
             page_num += 1
             y_top = 48.0
@@ -3995,17 +4374,26 @@ class HighlightAppAPI:
             c.line(margin_x, ph - y_top, pw - margin_x, ph - y_top)
             y_top += 13.0
 
-        # Banner
+        # Banner with untinted SpectraStudy logo badge
         c.setFillColor(_rl_color((0.08, 0.35, 0.20)))
-        c.roundRect(margin_x, ph - 104.0, max_w, 58.0, 8.0, stroke=0, fill=1)
+        c.roundRect(margin_x, ph - 106.0, max_w, 60.0, 8.0, stroke=0, fill=1)
+        text_start_x = margin_x + 14.0
+        if logo_path.exists():
+            c.setFillColor(_rl_color((1.0, 1.0, 1.0)))
+            c.roundRect(margin_x + 10.0, ph - 99.0, 46.0, 46.0, 6.0, stroke=0, fill=1)
+            try:
+                c.drawImage(str(logo_path), margin_x + 12.0, ph - 97.0, width=42.0, height=42.0, preserveAspectRatio=True, mask="auto")
+            except Exception:
+                pass
+            text_start_x = margin_x + 66.0
         c.setFillColor(_rl_color((1.0, 1.0, 1.0)))
-        c.setFont("Helvetica-Bold", 15.5)
-        c.drawString(margin_x + 14.0, ph - 72.0, "SpectraStudy - Revision Cheat Sheet")
-        c.setFont("Helvetica", 9.0)
+        c.setFont("Helvetica-Bold", 15.0)
+        c.drawString(text_start_x, ph - 72.0, "SpectraStudy - Revision Cheat Sheet")
+        c.setFont("Helvetica", 8.8)
         tot_hls = sum(len(items) for _p, items in hl_by_page)
         sub_txt = sanitize_ascii_pdf_text(f"{doc_name}  |  {len(pyq_items)} PYQs  |  {len(formula_items)} Formulas  |  {len(note_items)} Notes  |  {tot_hls} Highlights")
-        c.drawString(margin_x + 14.0, ph - 91.0, sub_txt[:105])
-        y_top = 122.0
+        c.drawString(text_start_x, ph - 91.0, sub_txt[:92])
+        y_top = 124.0
 
         if not pyq_items and not formula_items and not note_items and not hl_by_page:
             c.setFillColor(_rl_color((0.35, 0.40, 0.48)))
@@ -4013,13 +4401,21 @@ class HighlightAppAPI:
             c.drawString(margin_x, ph - y_top, "No highlights, formulas, PYQs, or notes found on this PDF yet.")
         else:
             if pyq_items:
-                draw_section_hdr("NEET PYQ Lines", PYQ_OUTLINE)
-                for pg_no, tag, line_txt in pyq_items:
+                exams_seen = {ex for _pg, _t, _l, ex in pyq_items}
+                if exams_seen == {"jee"}:
+                    pyq_hdr, pyq_hdr_col = "JEE Main PYQ Lines", JEE_OUTLINE
+                elif exams_seen == {"neet"}:
+                    pyq_hdr, pyq_hdr_col = "NEET PYQ Lines", PYQ_OUTLINE
+                else:
+                    pyq_hdr, pyq_hdr_col = "NEET & JEE Main PYQ Lines", BOTH_OUTLINE
+                draw_section_hdr(pyq_hdr, pyq_hdr_col)
+                for pg_no, tag, line_txt, exam in pyq_items:
+                    ink_rgb, fill_rgb, _outline_rgb = _pyq_palette(exam)
                     lines = _wrap_pdf_lines(f"[{tag}]  {line_txt}", max_w - 48.0, "Helvetica", 9.0)
                     ensure_space(len(lines) * 12.2 + 8.0)
-                    c.setFillColor(_rl_color(PYQ_FILL))
+                    c.setFillColor(_rl_color(fill_rgb))
                     c.rect(margin_x, ph - y_top - len(lines) * 12.2 + 6.0, max_w, len(lines) * 12.2 + 4.0, stroke=0, fill=1)
-                    c.setFillColor(_rl_color(RED_INK))
+                    c.setFillColor(_rl_color(ink_rgb))
                     c.setFont("Helvetica-Bold", 8.2)
                     c.drawString(margin_x + 6.0, ph - y_top - 4.0, f"p.{pg_no}")
                     c.setFillColor(_rl_color((0.12, 0.14, 0.18)))
@@ -4084,11 +4480,10 @@ class HighlightAppAPI:
                         y_top += len(lines) * 11.6 + 4.0
                     y_top += 4.0
 
-        c.setFillColor(_rl_color((0.45, 0.50, 0.58)))
-        c.setFont("Helvetica", 7.8)
-        c.drawRightString(pw - margin_x, 24, f"SpectraStudy Revision Sheet  |  Page {page_num}")
+        draw_footer()
         c.showPage()
         c.save()
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         Path(out_path).write_bytes(buf.getvalue())
         return {
             "saved_path": out_path,
@@ -4106,10 +4501,11 @@ class HighlightAppAPI:
     def export_interactive_html_dialog(self, payload: dict) -> dict:
         if self._window is None or not self._pdf_path:
             return {"error": "No PDF loaded."}
+        exports_dir = get_desktop_exports_dir(ensure_icon=True)
         base, _ext = os.path.splitext(os.path.basename(self._pdf_path))
         result = self._window.create_file_dialog(
             webview.FileDialog.SAVE,
-            directory=os.path.dirname(self._pdf_path),
+            directory=str(exports_dir),
             save_filename=f"{base}_Interactive.html",
             file_types=("HTML Files (*.html)",),
         )
@@ -4121,6 +4517,23 @@ class HighlightAppAPI:
         return self.export_interactive_html(out_path, payload)
 
     def export_interactive_html(self, out_path: str, payload: dict) -> dict:
+        raw_hls = payload.get("highlights") or {}
+        raw_anns = payload.get("annots") or {}
+        swatches = payload.get("swatches") or []
+        sw_labels = {str(s.get("id", "")): str(s.get("label", "Highlight")) for s in swatches}
+        norm_hls: dict[str, list] = {}
+        for k, v in raw_hls.items():
+            if isinstance(v, list) and v:
+                norm_hls[str(k)] = v
+        norm_anns: dict[str, dict] = {}
+        for k, v in raw_anns.items():
+            if isinstance(v, dict):
+                norm_anns[str(k)] = v
+
+        hl_index: list[dict] = []
+        total_pyqs = 0
+        total_formulas = 0
+        total_notes = 0
         with self._doc_lock:
             if self._doc is None:
                 return {"error": "No PDF loaded."}
@@ -4130,9 +4543,12 @@ class HighlightAppAPI:
             for idx in range(total_pages):
                 page = self._doc[idx]
                 try:
+                    _cb_x0, _cb_y0, cw, ch, _cb_y1 = _page_crop_box(page)
                     pw, ph = float(page.get_width()), float(page.get_height())
                     scale = 1.45 if total_pages <= 20 else 1.2
                     pil_img = page.render(scale=scale, draw_annots=False, may_draw_forms=False).to_pil().convert("RGB")
+                    p_hls = norm_hls.get(str(idx)) or []
+                    words = _pdfium_page_words(page) if p_hls else []
                 finally:
                     page.close()
                 ib = io.BytesIO()
@@ -4144,36 +4560,72 @@ class HighlightAppAPI:
                     "h": round(ph, 1),
                     "img": f"data:image/jpeg;base64,{b64}",
                 })
+                for h in p_hls:
+                    hx = str(h.get("colorHex", "#0EA5E9")).strip()
+                    if not hx.startswith("#"):
+                        hx = "#" + hx
+                    cid = str(h.get("colorId", ""))
+                    txt_ex = _extract_words_text_in_rects(words, h.get("rects") or [], cw, ch)
+                    hl_index.append({
+                        "page": idx + 1,
+                        "colorHex": hx,
+                        "colorId": cid,
+                        "label": sw_labels.get(cid, "Highlight"),
+                        "text": txt_ex or "(Highlighted region)",
+                    })
+                pa = norm_anns.get(str(idx)) or {}
+                total_pyqs += len(pa.get("pyqs") or [])
+                total_formulas += len(pa.get("formulas") or [])
+                total_notes += len(pa.get("flowcharts") or []) + len(pa.get("textboxes") or [])
 
+        icon_uri = _load_asset_data_uri("assets/spectrastudy_icon.png")
+        logo_uri = _load_asset_data_uri("assets/spectrastudy_logo.png") or icon_uri
         export_data = {
             "title": doc_name,
             "opacity": max(0.12, min(0.85, float(payload.get("opacity", 0.38)))),
-            "swatches": payload.get("swatches") or [],
-            "highlights": payload.get("highlights") or {},
-            "annots": payload.get("annots") or {},
+            "swatches": swatches,
+            "highlights": norm_hls,
+            "highlightIndex": hl_index,
+            "annots": norm_anns,
             "pages": pages_json,
+            "iconUri": icon_uri,
+            "logoUri": logo_uri,
+            "counts": {
+                "highlights": len(hl_index),
+                "pyqs": total_pyqs,
+                "formulas": total_formulas,
+                "notes": total_notes,
+            },
         }
         safe_title = html_lib.escape(doc_name)
         safe_json = json.dumps(export_data).replace("</", "<\\/")
+        favicon_tag = f'<link rel="icon" type="image/png" href="{icon_uri}"/>' if icon_uri else ""
+        hdr_icon_tag = f'<img src="{icon_uri}" alt="SpectraStudy" class="brand-ic"/>' if icon_uri else ""
+        footer_logo_tag = f'<img src="{logo_uri}" alt="SpectraStudy" class="footer-logo"/>' if logo_uri else ""
         doc_html = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1"/>
+{favicon_tag}
 <title>{safe_title} — SpectraStudy Interactive Notes</title>
 <style>
   :root {{ --op: {export_data['opacity']}; --accent: #16a34a; }}
   * {{ box-sizing: border-box; }}
   body {{ margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: #eef4ef; color: #111827; }}
-  header {{ position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px; padding: 10px 18px; background: rgba(255,255,255,0.92); backdrop-filter: blur(12px); border-bottom: 1px solid #d1e3d6; flex-wrap: wrap; }}
-  .title {{ font-weight: 700; font-size: 14px; margin-right: auto; }}
+  header {{ position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 8px; padding: 9px 16px; background: rgba(255,255,255,0.94); backdrop-filter: blur(12px); border-bottom: 1px solid #d1e3d6; flex-wrap: wrap; }}
+  .brand-ic {{ width: 24px; height: 24px; object-fit: contain; display: block; }}
+  .brand-wm {{ font-weight: 800; font-size: 13.5px; color: #111827; letter-spacing: -0.02em; }}
+  .title {{ font-weight: 600; font-size: 13px; color: #475569; margin-right: auto; }}
+  .stats-pill {{ font-size: 11px; font-weight: 600; color: #166534; background: #dcfce7; border: 1px solid #bbf7d0; padding: 3px 8px; border-radius: 999px; }}
   button, select {{ border: 1px solid #cbd5e1; background: #fff; color: #111827; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 600; cursor: pointer; }}
   button.on {{ background: #dcfce7; border-color: #16a34a; color: #166534; }}
-  .pages {{ display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 20px 14px 48px; }}
-  .pg {{ position: relative; background: #fff; border-radius: 6px; box-shadow: 0 8px 28px rgba(15,23,42,0.12); overflow: hidden; }}
-  .pg img {{ width: 100%; height: 100%; display: block; }}
+  .pages {{ display: flex; flex-direction: column; align-items: center; gap: 20px; padding: 20px 14px 28px; }}
+  .pg {{ position: relative; isolation: isolate; background: #fff; border-radius: 6px; box-shadow: 0 8px 28px rgba(15,23,42,0.12); overflow: hidden; }}
+  .pg img {{ position: relative; z-index: 1; width: 100%; height: 100%; display: block; }}
   .layer {{ position: absolute; inset: 0; pointer-events: none; }}
-  .hl-layer {{ mix-blend-mode: multiply; }}
+  .hl-layer {{ z-index: 2; mix-blend-mode: multiply; }}
+  .an-layer {{ z-index: 3; }}
   .hl {{ position: absolute; border-radius: 2px; opacity: var(--op); transform-origin: left center; }}
   body.anim .hl {{ animation: sweep 0.55s cubic-bezier(.22,1,.36,1) both; }}
   @keyframes sweep {{ from {{ transform: scaleX(0); opacity: 0; }} to {{ transform: scaleX(1); opacity: var(--op); }} }}
@@ -4182,22 +4634,46 @@ class HighlightAppAPI:
   .st::after {{ content: ''; display: block; width: 100%; height: 2px; background: currentColor; }}
   .formula {{ position: absolute; border: 1.6px solid #dc2626; border-radius: 3px; }}
   .pyq-ol {{ position: absolute; border: 1.5px dashed #e11d48; border-radius: 3px; background: rgba(225,29,72,0.05); transition: all .15s ease; }}
+  .pyq-ol.jee {{ border-color: #2563eb; background: rgba(37,99,235,0.05); }}
+  .pyq-ol.both {{ border-color: #7c3aed; background: rgba(124,58,237,0.05); }}
   .pyq-ol.active {{ border: 2px solid #e11d48; background: rgba(225,29,72,0.14); box-shadow: 0 0 0 3px rgba(225,29,72,0.22); }}
+  .pyq-ol.jee.active {{ border-color: #2563eb; background: rgba(37,99,235,0.14); box-shadow: 0 0 0 3px rgba(37,99,235,0.22); }}
+  .pyq-ol.both.active {{ border-color: #7c3aed; background: rgba(124,58,237,0.14); box-shadow: 0 0 0 3px rgba(124,58,237,0.22); }}
   body.anim .pyq-ol.active {{ animation: pulse 1.1s ease-in-out infinite; }}
+  body.anim .pyq-ol.jee.active {{ animation: pulseJee 1.1s ease-in-out infinite; }}
+  body.anim .pyq-ol.both.active {{ animation: pulseBoth 1.1s ease-in-out infinite; }}
   @keyframes pulse {{ 0%,100% {{ box-shadow: 0 0 0 2px rgba(225,29,72,0.20); }} 50% {{ box-shadow: 0 0 0 5px rgba(225,29,72,0.34); }} }}
+  @keyframes pulseJee {{ 0%,100% {{ box-shadow: 0 0 0 2px rgba(37,99,235,0.20); }} 50% {{ box-shadow: 0 0 0 5px rgba(37,99,235,0.34); }} }}
+  @keyframes pulseBoth {{ 0%,100% {{ box-shadow: 0 0 0 2px rgba(124,58,237,0.20); }} 50% {{ box-shadow: 0 0 0 5px rgba(124,58,237,0.34); }} }}
   .pyq-b {{ position: absolute; pointer-events: auto; cursor: pointer; background: #fff1f2; border: 1px solid #e11d48; color: #be123c; font-weight: 700; font-size: 9px; padding: 2px 4px; border-radius: 3px; text-align: center; white-space: pre-line; box-shadow: 0 1px 4px rgba(225,29,72,.18); transition: transform .12s ease; }}
   .pyq-b:hover, .pyq-b.active {{ transform: scale(1.07); background: #ffe4e6; }}
+  .pyq-b.jee {{ background: #eff6ff; border-color: #2563eb; color: #1d4ed8; box-shadow: 0 1px 4px rgba(37,99,235,.18); }}
+  .pyq-b.jee:hover, .pyq-b.jee.active {{ background: #dbeafe; }}
+  .pyq-b.both {{ background: #f5f3ff; border-color: #7c3aed; color: #6d28d9; box-shadow: 0 1px 4px rgba(124,58,237,.18); }}
+  .pyq-b.both:hover, .pyq-b.both.active {{ background: #ede9fe; }}
   .fc {{ position: absolute; background: #faf5ff; border: 1px solid #7e22ce; color: #581c87; border-radius: 5px; padding: 4px 6px; font-size: 10px; line-height: 1.25; white-space: pre-wrap; box-shadow: 0 3px 10px rgba(15,23,42,.12); }}
   .fc.mnem {{ background: #fff7ed; border-color: #c2410c; color: #9a3412; }}
   body.anim .fc, body.anim .formula {{ animation: pop .35s ease both; }}
   @keyframes pop {{ from {{ opacity: 0; transform: translateY(5px) scale(.98); }} to {{ opacity: 1; transform: none; }} }}
   .tb {{ position: absolute; padding: 4px 6px; font-size: 11px; line-height: 1.3; white-space: pre-wrap; border-radius: 4px; border: 1px solid rgba(15,23,42,.15); }}
+  .pg-brand {{ position: absolute; right: 8px; bottom: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 4px; background: rgba(255,255,255,0.9); border: 1px solid rgba(148,163,184,0.45); border-radius: 5px; padding: 2px 6px; font-size: 9px; font-weight: 700; color: #1e293b; pointer-events: none; }}
+  .pg-brand img {{ width: 12px; height: 12px; object-fit: contain; }}
   svg.ink {{ position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }}
+  .hl-index-card {{ max-width: 820px; margin: 0 auto 28px; background: #fff; border: 1px solid #d1e3d6; border-radius: 10px; padding: 14px 18px; box-shadow: 0 4px 18px rgba(15,23,42,0.06); }}
+  .hl-index-hdr {{ display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 700; margin-bottom: 10px; }}
+  .hl-index-row {{ display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid #eef2f6; font-size: 12.5px; line-height: 1.4; }}
+  .hl-dot {{ width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; margin-top: 4px; }}
+  .hl-pg-btn {{ font-size: 10.5px; padding: 1px 6px; border-radius: 999px; flex-shrink: 0; }}
+  footer {{ display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px; color: #64748b; font-size: 12px; border-top: 1px solid #d1e3d6; background: #fff; }}
+  .footer-logo {{ width: 32px; height: 32px; object-fit: contain; }}
 </style>
 </head>
 <body class="anim">
 <header>
+  {hdr_icon_tag}
+  <span class="brand-wm">SpectraStudy</span>
   <span class="title">{safe_title}</span>
+  <span class="stats-pill" id="statsPill">{len(hl_index)} highlights · {total_pyqs} PYQs · {total_formulas} formulas</span>
   <select id="catFilter"><option value="">All Categories</option></select>
   <button id="animBtn" class="on" type="button">Animations: ON</button>
   <button id="replayBtn" type="button">Replay Sweep</button>
@@ -4206,13 +4682,37 @@ class HighlightAppAPI:
   <button id="zoomIn" type="button">+</button>
 </header>
 <div class="pages" id="pages"></div>
+<section class="hl-index-card" id="hlIndexCard">
+  <div class="hl-index-hdr"><span>All Highlights Index</span><span id="hlIndexCount" style="font-size:11.5px;color:#64748b;"></span></div>
+  <div id="hlIndexList"></div>
+</section>
+<footer>
+  {footer_logo_tag}
+  <span>Exported with <b>SpectraStudy</b> — AI Color-Coding PDF Reader for Focused Study</span>
+</footer>
 <script>
 const DATA = {safe_json};
 let zoom = 1.0, filterCid = '';
+const normHex = h => {{ const s = String(h || '#0EA5E9').trim(); return s.startsWith('#') ? s : '#' + s; }};
 const sel = document.getElementById('catFilter');
 for (const sw of DATA.swatches) {{
   const o = document.createElement('option');
   o.value = sw.id; o.textContent = sw.label; sel.appendChild(o);
+}}
+function renderHighlightIndex() {{
+  const list = document.getElementById('hlIndexList');
+  list.innerHTML = '';
+  const items = (DATA.highlightIndex || []).filter(it => !filterCid || it.colorId === filterCid);
+  document.getElementById('hlIndexCount').textContent = items.length + ' highlight' + (items.length === 1 ? '' : 's');
+  if (!items.length) {{ list.innerHTML = '<div style="font-size:12px;color:#64748b;">No matching highlights.</div>'; return; }}
+  for (const it of items) {{
+    const row = document.createElement('div'); row.className = 'hl-index-row';
+    const dot = document.createElement('span'); dot.className = 'hl-dot'; dot.style.background = normHex(it.colorHex);
+    const pgBtn = document.createElement('button'); pgBtn.type = 'button'; pgBtn.className = 'hl-pg-btn'; pgBtn.textContent = 'p.' + it.page;
+    pgBtn.onclick = () => {{ const el = document.getElementById('pg-' + (it.page - 1)); if (el) el.scrollIntoView({{behavior:'smooth',block:'start'}}); }};
+    const txt = document.createElement('span'); txt.textContent = it.text;
+    row.appendChild(dot); row.appendChild(pgBtn); row.appendChild(txt); list.appendChild(row);
+  }}
 }}
 function render() {{
   const root = document.getElementById('pages');
@@ -4221,27 +4721,29 @@ function render() {{
   for (const p of DATA.pages) {{
     const wPx = Math.round(780 * zoom), hPx = Math.round((p.h / p.w) * wPx);
     const pg = document.createElement('div');
-    pg.className = 'pg'; pg.style.width = wPx + 'px'; pg.style.height = hPx + 'px';
+    pg.id = 'pg-' + p.index; pg.className = 'pg'; pg.style.width = wPx + 'px'; pg.style.height = hPx + 'px';
     const img = document.createElement('img'); img.src = p.img; pg.appendChild(img);
     const hlL = document.createElement('div'); hlL.className = 'layer hl-layer'; pg.appendChild(hlL);
-    const anL = document.createElement('div'); anL.className = 'layer'; pg.appendChild(anL);
-    (DATA.highlights[String(p.index)] || []).forEach((h, hi) => {{
+    const anL = document.createElement('div'); anL.className = 'layer an-layer'; pg.appendChild(anL);
+    const pageHls = DATA.highlights[String(p.index)] || DATA.highlights[p.index] || [];
+    pageHls.forEach((h, hi) => {{
       if (filterCid && h.colorId !== filterCid) return;
+      const hx = normHex(h.colorHex);
       (h.rects || []).forEach(r => {{
         const d = document.createElement('div'); d.className = 'hl';
-        d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;background:${{h.colorHex}};animation-delay:${{Math.min(hi*35,600)}}ms;`;
+        d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;background:${{hx}};animation-delay:${{Math.min(hi*35,600)}}ms;`;
         hlL.appendChild(d);
       }});
     }});
-    const a = DATA.annots[String(p.index)] || {{}};
+    const a = DATA.annots[String(p.index)] || DATA.annots[p.index] || {{}};
     (a.underlines || []).forEach(u => (u.rects || []).forEach(r => {{
       const d = document.createElement('div'); d.className = 'ul';
-      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;border-color:${{u.colorHex}};`;
+      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;border-color:${{normHex(u.colorHex)}};`;
       anL.appendChild(d);
     }}));
     (a.strikethroughs || []).forEach(u => (u.rects || []).forEach(r => {{
       const d = document.createElement('div'); d.className = 'st';
-      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;color:${{u.colorHex}};`;
+      d.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;color:${{normHex(u.colorHex)}};`;
       anL.appendChild(d);
     }}));
     (a.formulas || []).forEach(r => {{
@@ -4250,13 +4752,18 @@ function render() {{
       anL.appendChild(d);
     }});
     (a.pyqs || []).forEach((q, qi) => {{
+      const txtU = String(q.text || '').toUpperCase();
+      const ex = (q.exam === 'jee' || q.exam === 'both' || q.exam === 'neet')
+        ? q.exam
+        : ((txtU.includes('JEE') && (txtU.includes('NEET') || txtU.includes('AIPMT'))) ? 'both' : (txtU.includes('JEE') ? 'jee' : 'neet'));
+      const exCls = ex === 'jee' ? ' jee' : (ex === 'both' ? ' both' : '');
       const toggle = on => anL.querySelectorAll(`[data-qi="${{qi}}"]`).forEach(el => el.classList.toggle('active', on));
       (q.lineRects || []).forEach(r => {{
-        const ol = document.createElement('div'); ol.className = 'pyq-ol'; ol.dataset.qi = qi;
+        const ol = document.createElement('div'); ol.className = 'pyq-ol' + exCls; ol.dataset.qi = qi;
         ol.style.cssText = `left:${{r[0]*100}}%;top:${{r[1]*100}}%;width:${{(r[2]-r[0])*100}}%;height:${{(r[3]-r[1])*100}}%;`;
         anL.appendChild(ol);
       }});
-      const b = document.createElement('div'); b.className = 'pyq-b'; b.dataset.qi = qi; b.textContent = q.text || 'PYQ';
+      const b = document.createElement('div'); b.className = 'pyq-b' + exCls; b.dataset.qi = qi; b.textContent = q.text || 'PYQ';
       b.style.cssText = `left:${{q.rect[0]*100}}%;top:${{q.rect[1]*100}}%;width:${{(q.rect[2]-q.rect[0])*100}}%;`;
       b.onmouseenter = () => toggle(true); b.onmouseleave = () => toggle(false);
       b.onclick = () => {{ toggle(true); const ol = anL.querySelector(`.pyq-ol[data-qi="${{qi}}"]`); if (ol) ol.scrollIntoView({{behavior:'smooth',block:'center'}}); setTimeout(()=>toggle(false),1600); }};
@@ -4278,7 +4785,7 @@ function render() {{
       svg.setAttribute('viewBox','0 0 100 100'); svg.setAttribute('preserveAspectRatio','none'); svg.classList.add('ink');
       a.penStrokes.forEach(s => {{
         const pl = document.createElementNS('http://www.w3.org/2000/svg','polyline');
-        pl.setAttribute('fill','none'); pl.setAttribute('stroke', s.colorHex || '#0ea5e9');
+        pl.setAttribute('fill','none'); pl.setAttribute('stroke', normHex(s.colorHex));
         pl.setAttribute('stroke-width', String((s.width || 2) * 0.16)); pl.setAttribute('stroke-linecap','round');
         pl.setAttribute('stroke-linejoin','round');
         pl.setAttribute('points', (s.pts||[]).map(pt=>`${{pt[0]*100}},${{pt[1]*100}}`).join(' '));
@@ -4286,8 +4793,14 @@ function render() {{
       }});
       anL.appendChild(svg);
     }}
+    if (DATA.iconUri) {{
+      const br = document.createElement('div'); br.className = 'pg-brand';
+      br.innerHTML = `<img src="${{DATA.iconUri}}" alt=""/><span>SpectraStudy</span>`;
+      pg.appendChild(br);
+    }}
     root.appendChild(pg);
   }}
+  renderHighlightIndex();
 }}
 sel.onchange = () => {{ filterCid = sel.value; render(); }};
 document.getElementById('animBtn').onclick = (e) => {{ const on = document.body.classList.toggle('anim'); e.target.classList.toggle('on', on); e.target.textContent = 'Animations: ' + (on ? 'ON' : 'OFF'); }};
@@ -4298,12 +4811,14 @@ render();
 </script>
 </body>
 </html>"""
+        Path(out_path).parent.mkdir(parents=True, exist_ok=True)
         Path(out_path).write_text(doc_html, encoding="utf-8")
         return {
             "saved_path": out_path,
             "filename": os.path.basename(out_path),
             "pages": len(pages_json),
             "size_bytes": Path(out_path).stat().st_size,
+            "counts": export_data["counts"],
         }
 
 

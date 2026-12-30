@@ -10,6 +10,8 @@ a = Analysis(
     datas=[
         ('assets/spectrastudy_icon.png', 'assets'),
         ('assets/spectrastudy_icon.ico', 'assets'),
+        ('assets/spectrastudy_folder.png', 'assets'),
+        ('assets/spectrastudy_folder.ico', 'assets'),
         ('assets/spectrastudy_logo.png', 'assets'),
         ('assets/launch_animation.mp4', 'assets'),
         ('ui_studio.html', '.'),

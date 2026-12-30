@@ -1,7 +1,7 @@
 {
   "app_name": "SpectraStudy",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "github_repo": "aarush230908-lgtm/SpectraStudy",
   "manifest_url": "",
-  "release_notes": "Added AI Clear tab (All Pages / This Page, live counts, clear AI highlights/PYQs/boxes with undo/redo) and Fix All Highlights & Layers glitch repair; added Test Key AI connection check, in-app PDF animations toggle (Anim), Freehand Pen / Underline / Strikethrough tools with ISO-32000 /AP PDF export, drag-and-drop & arrow PDF page reordering, 1-Click Revision Sheet PDF export (zero extra API calls), and self-contained Interactive HTML export."
+  "release_notes": "Added JEE Main PYQ tagging & outlining for Chemistry and Physics (subject-smart Auto mode plus NEET / JEE Main / Both override, rose/blue/violet badges & dashed line outlines across viewer, PDF export/re-import, Revision Sheet PDF, and Interactive HTML, and NEET / JEE Main chips in + PYQ popover); added Desktop 'SpectraStudy Exports' folder with the new custom SpectraStudy folder icon and untinted SpectraStudy logo branding in all exported files; guaranteed all highlights render in Interactive HTML with an All Highlights Index; fixed reopen highlight misalignment (no accidental Legend pages in saved library PDFs, auto-heals corrupted library PDFs on load, clears stale undo/redo on page edits)."
 }

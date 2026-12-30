@@ -13,17 +13,26 @@ SpectraStudy is a minimalist, laptop-first desktop PDF reader and AI-assisted st
   - **Right Inspector (288px):** 10 customizable highlight categories (click to activate, live color picker, click-to-rename label, visibility toggle, live count badge), `Highlight | Auto | Text | Erase` and `Pen | Underline | Strike` tool rows, Undo/Redo, opacity slider, **`Anim` toggle**, **Save**, **Export PDF**, **Set AI Key** (with **`Test Key`** connection check), and version/update check.
   - **Bottom Status Bar (26px):** Page count, zoom %, active highlighter category, total highlights, auto-save status, Rules, About & Legal, and Keyboard Shortcuts (`?`).
 - **Multi-Provider AI Auto-Highlight (Single Local API Key):** Choose **Google Gemini**, **OpenAI (GPT)**, **Anthropic Claude**, **Groq**, **OpenRouter**, or **Custom / Local (OpenAI-Compatible)** endpoints (such as Ollama, LM Studio, or DeepSeek). Strictly stores **only 1 API key** locally at a time (no multi-key vault or automatic key rotation), clears stale Base URLs when switching providers, and auto-normalizes `http://` / `https://` schemes.
-- **NEET PYQ NCERT-Line Outlining:**
-  - Automatically outlines the exact verbatim NCERT line(s) for every AI-generated NEET PYQ margin badge with tight per-line rose dashed boxes (no overlap across unrelated columns).
+- **NEET & JEE Main PYQ NCERT-Line Outlining:**
+  - Automatically outlines the exact verbatim NCERT line(s) for every AI-generated PYQ margin badge with tight per-line dashed boxes (no overlap across unrelated columns).
+  - Subject-smart exam focus (**`PYQ: Auto (by Subject)`**, plus **`NEET Only`**, **`JEE Main Only`**, and **`NEET + JEE Main`** overrides): Chemistry & Physics extract both NEET & JEE Main PYQs, while Biology stays NEET-only.
+  - Distinct color coding across the viewer, PDF export/re-import, Revision Sheet PDF, and Interactive HTML: **rose** for NEET, **blue** for JEE Main, and **violet** for both.
   - Hover or click any PYQ badge in the viewer to emphasize its linked NCERT lines; right-click to remove with `Ctrl+Z` / `Ctrl+Y` undo/redo.
-  - Tag manual highlights anytime via **`+ PYQ`** in the highlight popover.
+  - Tag manual highlights anytime via **`+ PYQ`** in the highlight popover with one-click **`NEET`** and **`JEE Main`** prefix chips.
   - Exports ISO-32000 dashed `/Square` outline annotations with full `/AP /N` appearance streams so badges and outlines render in Chrome, Edge, Adobe Acrobat, Preview, and Foxit, and re-links them cleanly when reopening exported PDFs.
 - **Clear `11001` Network/DNS Errors & Reliable Auto-Updates:** Friendly troubleshooting messages for DNS / Winsock `11001` / connectivity errors across AI calls and update checks, plus fixed GitHub Releases update detection (`update_available` / `latest_version`).
-- **Export Options (File / Open Menu):**
-  - **Export Annotated PDF:** Full ISO-32000 `/AP /N` streams for highlights, dashed PYQ line outlines, formula boxes, flowcharts, text boxes, **`/Ink` pen strokes**, **`/Underline`**, and **`/StrikeOut`** markups.
-  - **Export Revision Sheet (PDF):** 1-click printable cheat sheet (ReportLab + PDFium word extraction, zero extra API calls) compiling **NEET PYQ Lines**, **Formulas**, **Flowcharts / Mnemonics / Notes**, and **Highlighted Key Points**.
-  - **Export Interactive HTML:** Single self-contained `.html` file with embedded page images, animated highlight sweep (**`Replay Sweep`** & **`Animations: ON/OFF`**), category filter, zoom controls, clickable/hoverable PYQ outlines, and all markups for easy sharing.
+- **Export Options (Desktop `SpectraStudy Exports` Folder & Custom Branding):**
+  - All exports default to a dedicated **`SpectraStudy Exports`** folder on your Desktop styled with the custom SpectraStudy folder icon (`desktop.ini` + multi-size `.ico`), accessible via the menu's **Open SpectraStudy Exports Folder** option.
+  - **Export Annotated PDF:** Includes untinted SpectraStudy logo branding (legend + corner stamp) and full ISO-32000 `/AP /N` streams for highlights, dashed NEET/JEE Main PYQ line outlines, formula boxes, flowcharts, text boxes, **`/Ink` pen strokes**, **`/Underline`**, and **`/StrikeOut`** markups.
+  - **Export Revision Sheet (PDF):** 1-click printable cheat sheet (ReportLab + PDFium word extraction, zero extra API calls) with SpectraStudy logo banner/footer compiling **NEET & JEE Main PYQ Lines** (color-coded), **Formulas**, **Flowcharts / Mnemonics / Notes**, and **Highlighted Key Points**.
+  - **Export Interactive HTML:** Single self-contained `.html` file with SpectraStudy favicon/header/page/footer logos, embedded page images, guaranteed all-highlights stacking + **All Highlights Index**, animated highlight sweep (**`Replay Sweep`** & **`Animations: ON/OFF`**), category filter, zoom controls, clickable/hoverable NEET & JEE Main PYQ outlines, and all markups for easy sharing.
 - **Live 8-Color UI Theme Studio (`T`):** Default **Spring Green** plus 7 bright presets (**Sky Cerulean**, **Sakura Rose**, **Apricot Sun**, **Lavender Bloom**, **Mint Teal**, **Coral Punch**, **Indigo Mist**), custom Hue/Saturation/Hex controls, Chrome Tint Intensity (`Crisp White` / `Soft Tint` / `Lush Tint`), and Viewport Desk Surface (`Match Theme` / `Cool Neutral` / `Warm Paper`). All settings persist locally in `~/.spectrastudy_config.json`.
+
+## What's New in v2.3.0
+- Added **JEE Main PYQ tagging & outlining** for **Chemistry** and **Physics**: subject-smart **`PYQ: Auto (by Subject)`** selector (plus `NEET Only`, `JEE Main Only`, `NEET + JEE Main`), distinct **rose (NEET)**, **blue (JEE Main)**, and **violet (Both)** badges & dashed line outlines across viewer, legend, PDF export/re-import, Revision Sheet PDF, and Interactive HTML, plus one-click **`NEET` / `JEE Main`** chips in the inline **`+ PYQ`** popover.
+- Added dedicated **`SpectraStudy Exports`** Desktop folder with the custom **SpectraStudy** folder icon (`assets/spectrastudy_folder.ico`, `desktop.ini`, shell refresh) and **untinted SpectraStudy logo branding** inside Annotated PDFs, Revision Sheet PDFs, and Interactive HTML exports.
+- Guaranteed **all highlights appear in Interactive HTML exports** (`isolation: isolate` stacking, `#RRGGBB` normalization, string/int keys) alongside a clickable **All Highlights Index**.
+- Fixed **reopen highlight misalignment**: auto-save and fast-save no longer prepend Legend pages into library PDFs, previously corrupted library PDFs auto-heal on open, undo/redo stacks reset cleanly on page edits, and reopening saved books skips unnecessary auto-saves.
 
 ## What's New in v2.2.0
 - Added **`AI Clear` Left Sidebar tab** (`All Pages` / `This Page` scope, live counts, `Include imported PDF highlights`, one-click removal of AI highlights / PYQ tags & outlines / formula & flowchart boxes, full `Ctrl+Z` / `Ctrl+Y` undo/redo).
@@ -53,6 +62,7 @@ SpectraStudy is a minimalist, laptop-first desktop PDF reader and AI-assisted st
 - `assets/spectrastudy_icon.png` — Icon-only mark for top toolbar & window icon
 - `assets/spectrastudy_icon.ico` — Multi-size Windows icon (16, 32, 48, 256px)
 - `assets/spectrastudy_logo.png` — Full logo with wordmark for splash fallback & About dialog
+- `assets/spectrastudy_folder.png` / `assets/spectrastudy_folder.ico` — Custom Windows folder design for `Desktop\SpectraStudy Exports`
 - `assets/launch_animation.mp4` — Startup animation (muted, exact aspect fit)
 
 ## Run From Source
