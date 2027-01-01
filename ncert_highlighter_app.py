@@ -985,11 +985,18 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
                 if dl and not dl.startswith(("http://", "https://")) and not Path(dl).is_absolute():
                     dl = str((base_dir / dl).resolve())
                 remote_ver = str(data.get("version", local_ver)).lstrip("vV")
+                has_upd = is_newer_version(remote_ver, local_ver)
+                pv_list = [str(v).lstrip("vV") for v in (data.get("pending_versions") or []) if str(v).strip()]
+                if has_upd and not pv_list:
+                    pv_list = [remote_ver]
                 return {
                     "ok": True,
                     "current_version": local_ver,
                     "latest_version": remote_ver,
-                    "update_available": is_newer_version(remote_ver, local_ver),
+                    "update_available": has_upd,
+                    "pending_count": len(pv_list) if has_upd else 0,
+                    "pending_versions": pv_list if has_upd else [],
+                    "is_multi_update": has_upd and len(pv_list) > 1,
                     "notes": str(data.get("notes") or data.get("release_notes") or ""),
                     "download_url": dl,
                     "sha256": str(data.get("sha256", "")).lower().removeprefix("sha256:"),
@@ -1001,11 +1008,18 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
 
             data = _fetch_json_url(target)
             remote_ver = str(data.get("version", local_ver)).lstrip("vV")
+            has_upd = is_newer_version(remote_ver, local_ver)
+            pv_list = [str(v).lstrip("vV") for v in (data.get("pending_versions") or []) if str(v).strip()]
+            if has_upd and not pv_list:
+                pv_list = [remote_ver]
             return {
                 "ok": True,
                 "current_version": local_ver,
                 "latest_version": remote_ver,
-                "update_available": is_newer_version(remote_ver, local_ver),
+                "update_available": has_upd,
+                "pending_count": len(pv_list) if has_upd else 0,
+                "pending_versions": pv_list if has_upd else [],
+                "is_multi_update": has_upd and len(pv_list) > 1,
                 "notes": str(data.get("notes") or data.get("release_notes") or ""),
                 "download_url": str(data.get("download_url", "")).strip(),
                 "sha256": str(data.get("sha256", "")).lower().removeprefix("sha256:"),
@@ -1015,11 +1029,60 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
                 "html_url": str(data.get("html_url", "")),
             }
 
-        # GitHub Releases resolution
-        api_url = f"https://api.github.com/repos/{target}/releases/latest"
-        rel = _fetch_json_url(api_url)
+        # GitHub Releases resolution (aggregates all skipped versions into a single update)
+        releases_url = f"https://api.github.com/repos/{target}/releases?per_page=30"
+        all_releases: list[dict] = []
+        try:
+            raw_list = _fetch_json_url(releases_url)
+            if isinstance(raw_list, list):
+                all_releases = [
+                    r for r in raw_list
+                    if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")
+                ]
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise
+        except Exception:
+            all_releases = []
+
+        if not all_releases:
+            api_url = f"https://api.github.com/repos/{target}/releases/latest"
+            single_rel = _fetch_json_url(api_url)
+            if isinstance(single_rel, dict):
+                all_releases = [single_rel]
+
+        if not all_releases:
+            return {
+                "ok": False,
+                "current_version": local_ver,
+                "latest_version": local_ver,
+                "update_available": False,
+                "pending_count": 0,
+                "pending_versions": [],
+                "is_multi_update": False,
+                "source_label": f"github.com/{target}",
+                "error": f"No published release found yet for {target}.",
+            }
+
+        def _rel_ver(r: dict) -> str:
+            return str(r.get("tag_name") or r.get("name") or "").lstrip("vV").strip()
+
+        def _ver_sort_key(ver_str: str) -> tuple[int, ...]:
+            parts = list(parse_semver(ver_str))
+            while len(parts) < 4:
+                parts.append(0)
+            return tuple(parts)
+
+        valid_rels = [r for r in all_releases if _rel_ver(r)]
+        if not valid_rels:
+            valid_rels = all_releases
+        valid_rels.sort(key=lambda r: _ver_sort_key(_rel_ver(r)))
+
+        pending_rels = [r for r in valid_rels if is_newer_version(_rel_ver(r), local_ver)]
+        rel = pending_rels[-1] if pending_rels else valid_rels[-1]
+
         assets = rel.get("assets") or []
-        tag_ver = str(rel.get("tag_name") or "").lstrip("vV").strip() or local_ver
+        tag_ver = _rel_ver(rel) or local_ver
         body_notes = str(rel.get("body") or "").strip()
         html_url = str(rel.get("html_url") or "")
         pub_at = str(rel.get("published_at") or "")[:10]
@@ -1072,11 +1135,31 @@ def resolve_update_manifest(repo_or_url: str, manifest_url: str = "", local_vers
         if exe_asset and not size_bytes:
             size_bytes = int(exe_asset.get("size") or 0)
 
+        pending_versions: list[str] = []
+        if pending_rels:
+            for idx_p, pr in enumerate(pending_rels):
+                pv = remote_ver if idx_p == len(pending_rels) - 1 else _rel_ver(pr)
+                if pv and pv not in pending_versions:
+                    pending_versions.append(pv)
+            if len(pending_rels) > 1:
+                combined_sections: list[str] = []
+                for idx_p, pr in enumerate(pending_rels):
+                    pv = remote_ver if idx_p == len(pending_rels) - 1 else _rel_ver(pr)
+                    p_note = (notes if idx_p == len(pending_rels) - 1 else str(pr.get("body") or "").strip()) or "Improvements and bug fixes."
+                    combined_sections.append(f"• v{pv}: {p_note}")
+                notes = "\n\n".join(combined_sections)
+        elif is_newer_version(remote_ver, local_ver):
+            pending_versions = [remote_ver]
+
+        has_upd = is_newer_version(remote_ver, local_ver)
         return {
             "ok": True,
             "current_version": local_ver,
             "latest_version": remote_ver,
-            "update_available": is_newer_version(remote_ver, local_ver),
+            "update_available": has_upd,
+            "pending_count": len(pending_versions) if has_upd else 0,
+            "pending_versions": pending_versions if has_upd else [],
+            "is_multi_update": has_upd and len(pending_versions) > 1,
             "notes": notes,
             "download_url": dl_url,
             "sha256": expected_sha,
@@ -2001,6 +2084,7 @@ def _make_freetext_ap(
     bg_rgb: tuple[float, float, float] | None,
     border_w: float,
     align_center: bool = False,
+    respect_height: bool = False,
 ):
     x0, y0, x1, y1 = rect_pdf
     cb_x0, cb_y0, cb_x1, cb_y1 = cb_bounds
@@ -2011,7 +2095,7 @@ def _make_freetext_ap(
     lines = _wrap_pdf_lines(text, max(8.0, w - 2.0 * pad_x), font_rl, font_size)
     line_h = font_size * 1.24
     needed_h = len(lines) * line_h + (4.0 if align_center else 6.0)
-    h = max(y1 - y0, needed_h)
+    h = max(10.0, y1 - y0) if respect_height else max(y1 - y0, needed_h)
     y0 = max(cb_y0 + 1.0, y1 - h)
     y1 = min(cb_y1 - 1.0, y0 + h)
     h = max(8.0, y1 - y0)
@@ -2504,12 +2588,16 @@ class HighlightAppAPI:
             return {"error": "An update download is already in progress."}
         dl_url = str((opts or {}).get("download_url", "")).strip()
         expected_sha = str((opts or {}).get("sha256", "")).lower().strip()
+        pending_count = int((opts or {}).get("pending_count") or 1)
+        target_ver = str((opts or {}).get("latest_version") or "").lstrip("vV").strip()
         if not dl_url:
             info = self.check_for_updates(opts)
             if not info.get("ok") or not info.get("download_url"):
                 return {"error": info.get("error") or "No downloadable update asset found."}
             dl_url = info["download_url"]
             expected_sha = str(info.get("sha256") or expected_sha).lower().strip()
+            pending_count = int(info.get("pending_count") or pending_count)
+            target_ver = str(info.get("latest_version") or target_ver).lstrip("vV").strip()
 
         if not getattr(sys, "frozen", False):
             return {
@@ -2529,7 +2617,7 @@ class HighlightAppAPI:
         self._update_stop_event.clear()
         self._update_worker = threading.Thread(
             target=self._run_update_download,
-            args=(dl_url, expected_sha, target_exe),
+            args=(dl_url, expected_sha, target_exe, pending_count, target_ver),
             daemon=True,
         )
         self._update_worker.start()
@@ -2538,7 +2626,7 @@ class HighlightAppAPI:
     def cancel_update_download(self) -> None:
         self._update_stop_event.set()
 
-    def _run_update_download(self, dl_url: str, expected_sha: str, target_exe: Path) -> None:
+    def _run_update_download(self, dl_url: str, expected_sha: str, target_exe: Path, pending_count: int = 1, target_ver: str = "") -> None:
         try:
             UPDATES_DIR.mkdir(parents=True, exist_ok=True)
             is_zip = ".zip" in dl_url.lower().split("?")[0]
@@ -2546,11 +2634,16 @@ class HighlightAppAPI:
             if raw_dl.exists():
                 raw_dl.unlink()
 
-            self._eval(f"onUpdateProgress(2, {json.dumps('Connecting to update server...')})")
+            lbl = (
+                f"all {pending_count} updates (→ v{target_ver})"
+                if pending_count > 1 and target_ver
+                else (f"update v{target_ver}" if target_ver else "update")
+            )
+            self._eval(f"onUpdateProgress(2, {json.dumps(f'Connecting for {lbl}...')})")
             src_local = Path(dl_url)
             if not dl_url.startswith(("http://", "https://")) and src_local.exists():
                 shutil.copy2(src_local, raw_dl)
-                self._eval(f"onUpdateProgress(90, {json.dumps('Verifying local update file...')})")
+                self._eval(f"onUpdateProgress(90, {json.dumps(f'Verifying {lbl}...')})")
             else:
                 req = urllib.request.Request(dl_url, headers={"User-Agent": "SpectraStudy-Updater/1.0"})
                 with urllib.request.urlopen(req, timeout=60) as resp:
@@ -2572,7 +2665,7 @@ class HighlightAppAPI:
                                 pct = min(92, int(round((done / total) * 90))) if total > 0 else 45
                                 mb_done = done / (1024 * 1024)
                                 mb_tot = total / (1024 * 1024)
-                                msg = f"Downloading update... {mb_done:.1f} / {mb_tot:.1f} MB" if total > 0 else f"Downloading update... {mb_done:.1f} MB"
+                                msg = f"Downloading {lbl}... {mb_done:.1f} / {mb_tot:.1f} MB" if total > 0 else f"Downloading {lbl}... {mb_done:.1f} MB"
                                 self._eval(f"onUpdateProgress({pct}, {json.dumps(msg)})")
 
             if self._update_stop_event.is_set() or self._closing:
@@ -4057,6 +4150,7 @@ class HighlightAppAPI:
                         writer, txt_p, r_pdf, cb_bounds,
                         helvb_ref, "HelvB", "Helvetica-Bold", fs,
                         ink_rgb, ink_rgb, fill_rgb, 0.45, align_center=True,
+                        respect_height=bool(p.get("customSized")),
                     )
                     tag = FreeText(
                         text=txt_p,
@@ -4112,6 +4206,7 @@ class HighlightAppAPI:
                         writer, txt_f, r_pdf, cb_bounds,
                         helv_ref, "Helv", "Helvetica", 6.6,
                         fg_rgb, fg_rgb, bg_rgb, 0.65, align_center=False,
+                        respect_height=bool(f.get("customSized")),
                     )
                     card = FreeText(
                         text=txt_f,
@@ -4152,6 +4247,7 @@ class HighlightAppAPI:
                         writer, txt, r_pdf, cb_bounds,
                         helv_ref, "Helv", "Helvetica", fs,
                         fg_rgb, fg_rgb if has_bg else None, bg_rgb, 0.55 if has_bg else 0.0, align_center=False,
+                        respect_height=True,
                     )
                     tb_annot = FreeText(
                         text=txt,
@@ -4764,7 +4860,9 @@ function render() {{
         anL.appendChild(ol);
       }});
       const b = document.createElement('div'); b.className = 'pyq-b' + exCls; b.dataset.qi = qi; b.textContent = q.text || 'PYQ';
-      b.style.cssText = `left:${{q.rect[0]*100}}%;top:${{q.rect[1]*100}}%;width:${{(q.rect[2]-q.rect[0])*100}}%;`;
+      const bH = q.customSized ? `height:${{(q.rect[3]-q.rect[1])*100}}%;display:flex;align-items:center;justify-content:center;` : '';
+      const bFs = q.fontsize ? `font-size:${{Math.max(7, q.fontsize * 1.3 * zoom)}}px;` : '';
+      b.style.cssText = `left:${{q.rect[0]*100}}%;top:${{q.rect[1]*100}}%;width:${{(q.rect[2]-q.rect[0])*100}}%;${{bH}}${{bFs}}`;
       b.onmouseenter = () => toggle(true); b.onmouseleave = () => toggle(false);
       b.onclick = () => {{ toggle(true); const ol = anL.querySelector(`.pyq-ol[data-qi="${{qi}}"]`); if (ol) ol.scrollIntoView({{behavior:'smooth',block:'center'}}); setTimeout(()=>toggle(false),1600); }};
       anL.appendChild(b);
@@ -4772,12 +4870,15 @@ function render() {{
     (a.flowcharts || []).forEach(f => {{
       const c = document.createElement('div'); c.className = 'fc' + (f.noteType === 'mnemonic' ? ' mnem' : '');
       c.textContent = f.text || '';
-      c.style.cssText = `left:${{f.rect[0]*100}}%;top:${{f.rect[1]*100}}%;width:${{(f.rect[2]-f.rect[0])*100}}%;`;
+      const fH = f.customSized ? `height:${{(f.rect[3]-f.rect[1])*100}}%;overflow:auto;` : '';
+      c.style.cssText = `left:${{f.rect[0]*100}}%;top:${{f.rect[1]*100}}%;width:${{(f.rect[2]-f.rect[0])*100}}%;${{fH}}`;
       anL.appendChild(c);
     }});
     (a.textboxes || []).forEach(tb => {{
       const t = document.createElement('div'); t.className = 'tb'; t.textContent = tb.text || '';
-      t.style.cssText = `left:${{tb.rect[0]*100}}%;top:${{tb.rect[1]*100}}%;width:${{(tb.rect[2]-tb.rect[0])*100}}%;color:${{tb.colorHex||'#111827'}};background:${{tb.bgHex||'#fffdf5'}};`;
+      const tbH = (tb.rect && tb.rect.length >= 4) ? `height:${{(tb.rect[3]-tb.rect[1])*100}}%;overflow:hidden;` : '';
+      const tbFs = tb.fontSize ? `font-size:${{Math.max(8, tb.fontSize * zoom)}}px;` : '';
+      t.style.cssText = `left:${{tb.rect[0]*100}}%;top:${{tb.rect[1]*100}}%;width:${{(tb.rect[2]-tb.rect[0])*100}}%;${{tbH}}${{tbFs}}color:${{tb.colorHex||'#111827'}};background:${{tb.bgHex||'#fffdf5'}};`;
       anL.appendChild(t);
     }});
     if ((a.penStrokes || []).length) {{

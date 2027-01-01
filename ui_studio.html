@@ -1326,6 +1326,154 @@
       border-radius: 3px;
       pointer-events: none;
     }
+    .formula-rect.is-resizing,
+    .formula-rect.handle-hover {
+      border-color: #b91c1c;
+      box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.22);
+    }
+    .box-resize-handle {
+      position: absolute;
+      right: -1px;
+      bottom: -1px;
+      width: 12px;
+      height: 12px;
+      cursor: nwse-resize;
+      pointer-events: auto;
+      z-index: 9;
+      opacity: 0;
+      border-radius: 0 0 3px 0;
+      background: linear-gradient(
+        135deg,
+        transparent 0%,
+        transparent 40%,
+        rgba(71, 85, 105, 0.72) 40%,
+        rgba(71, 85, 105, 0.72) 52%,
+        transparent 52%,
+        transparent 68%,
+        rgba(71, 85, 105, 0.9) 68%,
+        rgba(71, 85, 105, 0.9) 82%,
+        transparent 82%
+      );
+      transition: opacity 120ms ease;
+    }
+    .box-resize-handle:hover,
+    .margin-card:hover > .box-resize-handle,
+    .margin-card.is-resizing > .box-resize-handle,
+    .text-box-node:hover > .box-resize-handle,
+    .text-box-node.selected > .box-resize-handle,
+    .text-box-node.is-resizing > .box-resize-handle,
+    .pyq-badge:hover > .box-resize-handle,
+    .pyq-badge.is-resizing > .box-resize-handle {
+      opacity: 1;
+    }
+    .formula-rect > .box-resize-handle {
+      opacity: 0.42;
+      background: linear-gradient(
+        135deg,
+        transparent 0%,
+        transparent 40%,
+        rgba(220, 38, 38, 0.75) 40%,
+        rgba(220, 38, 38, 0.75) 54%,
+        transparent 54%,
+        transparent 68%,
+        rgba(185, 28, 28, 0.95) 68%,
+        rgba(185, 28, 28, 0.95) 84%,
+        transparent 84%
+      );
+    }
+    .formula-rect > .box-resize-handle:hover,
+    .formula-rect.is-resizing > .box-resize-handle {
+      opacity: 1;
+    }
+    .box-move-handle {
+      position: absolute;
+      top: -8px;
+      left: -8px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      border: 1px solid #ffffff;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 9px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: grab;
+      pointer-events: auto;
+      z-index: 9;
+      opacity: 0;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+      transition: opacity 120ms ease;
+    }
+    .box-move-handle:active {
+      cursor: grabbing;
+    }
+    .text-box-node:hover > .box-move-handle,
+    .text-box-node.selected > .box-move-handle,
+    .text-box-node.is-moving > .box-move-handle,
+    .formula-rect.handle-hover > .box-move-handle,
+    .formula-rect.is-moving > .box-move-handle,
+    .box-move-handle:hover {
+      opacity: 1;
+    }
+    .formula-rect > .box-move-handle {
+      background: #dc2626;
+      opacity: 0.38;
+    }
+    .formula-rect > .box-move-handle:hover {
+      opacity: 1;
+    }
+    .pyq-info-popover {
+      position: fixed;
+      z-index: 82;
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 210px;
+      max-width: 270px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.98);
+      backdrop-filter: blur(14px);
+      border: 1px solid #e11d48;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18);
+      color: #0f172a;
+      font-size: 11.5px;
+    }
+    .pyq-info-popover.open { display: flex; }
+    .pyq-info-popover.jee { border-color: #2563eb; }
+    .pyq-info-popover.both { border-color: #7c3aed; }
+    .pyq-info-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 10px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      background: #fff1f2;
+      color: #be123c;
+      border: 1px solid #fda4af;
+    }
+    .pyq-info-popover.jee .pyq-info-chip {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border-color: #93c5fd;
+    }
+    .pyq-info-popover.both .pyq-info-chip {
+      background: #f5f3ff;
+      color: #6d28d9;
+      border-color: #c4b5fd;
+    }
+    .pyq-info-actions {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      justify-content: flex-end;
+      margin-top: 2px;
+    }
     .check-mark {
       position: absolute;
       color: #dc2626;
@@ -2570,6 +2718,7 @@
 
   <!-- Floating Highlight Color/Delete Popover -->
   <div class="hl-popover" id="hlPopover"></div>
+  <div class="pyq-info-popover" id="pyqInfoPopover"></div>
 
   <!-- Open / Recent Chapters Switcher Popover -->
   <div class="popover" id="openMenuPopover" style="top:54px;left:140px;width:288px;">
@@ -3366,6 +3515,7 @@
         document.getElementById("themePopover").classList.contains("open")
       );
       if (exceptId !== "hlPopover") closeHlPopover();
+      if (exceptId !== "pyqInfoPopover") closePyqInfoPopover();
     }
 
     function closeAllModals() {
@@ -3378,6 +3528,7 @@
       if (document.querySelector(".modal-backdrop.open")) return true;
       if (document.querySelector(".popover.open")) return true;
       if (document.getElementById("hlPopover").classList.contains("open")) return true;
+      if (document.getElementById("pyqInfoPopover").classList.contains("open")) return true;
       if (document.getElementById("findBar").classList.contains("open")) return true;
       return false;
     }
@@ -4218,6 +4369,95 @@
       state.activeHlPop = null;
     }
 
+    function closePyqInfoPopover() {
+      const pop = document.getElementById("pyqInfoPopover");
+      if (pop) pop.classList.remove("open");
+    }
+
+    function openPyqInfoPopover(pageIdx, pyqIdx, p, exam, examTitle, clientX, clientY) {
+      closeAllPopovers("pyqInfoPopover");
+      const pop = document.getElementById("pyqInfoPopover");
+      pop.className = "pyq-info-popover open" + (exam === "jee" ? " jee" : (exam === "both" ? " both" : ""));
+      const hasLines = Boolean(p.lineRects && p.lineRects.length);
+      const cleanTag = String(p.text || "").replace(/\s+/g, " ").trim();
+      pop.innerHTML = "";
+
+      const hdr = document.createElement("div");
+      hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;";
+      const chip = document.createElement("span");
+      chip.className = "pyq-info-chip";
+      chip.textContent = examTitle;
+      const closeBtn = document.createElement("button");
+      closeBtn.type = "button";
+      closeBtn.className = "icon-close-btn";
+      closeBtn.style.cssText = "width:20px;height:20px;font-size:11px;";
+      closeBtn.textContent = "✕";
+      closeBtn.onclick = (ev) => { ev.stopPropagation(); closePyqInfoPopover(); };
+      hdr.appendChild(chip);
+      hdr.appendChild(closeBtn);
+      pop.appendChild(hdr);
+
+      const tagLine = document.createElement("div");
+      tagLine.style.cssText = "font-weight:700;font-size:12.5px;color:#0f172a;";
+      tagLine.textContent = cleanTag || "PYQ";
+      pop.appendChild(tagLine);
+
+      const hint = document.createElement("div");
+      hint.style.cssText = "font-size:11px;color:#475569;line-height:1.35;";
+      hint.textContent = hasLines
+        ? "Click badge to highlight NCERT question line(s). Drag corner to resize. Right-click to remove."
+        : "Tag only (no linked NCERT line rects). Drag corner to resize. Right-click to remove.";
+      pop.appendChild(hint);
+
+      const acts = document.createElement("div");
+      acts.className = "pyq-info-actions";
+      if (hasLines) {
+        const findBtn = document.createElement("button");
+        findBtn.type = "button";
+        findBtn.className = "btn";
+        findBtn.style.cssText = "height:24px;padding:0 9px;font-size:11px;";
+        findBtn.textContent = "Highlight Line";
+        findBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const layer = document.querySelector(`#pdf-page-${pageIdx} .annot-layer`);
+          if (layer) {
+            setPyqPairActive(layer, pyqIdx, true);
+            const firstOl = layer.querySelector(`.pyq-line-outline[data-pyq-idx="${pyqIdx}"]`);
+            if (firstOl) firstOl.scrollIntoView({ behavior: "smooth", block: "center" });
+            setTimeout(() => setPyqPairActive(layer, pyqIdx, false), 1500);
+          }
+          closePyqInfoPopover();
+        };
+        acts.appendChild(findBtn);
+      }
+      const remBtn = document.createElement("button");
+      remBtn.type = "button";
+      remBtn.className = "hl-pop-del";
+      remBtn.textContent = "Remove";
+      remBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        const a = state.annots[pageIdx];
+        if (a && Array.isArray(a.pyqs) && a.pyqs[pyqIdx]) {
+          const removed = a.pyqs.splice(pyqIdx, 1)[0];
+          state.undoStack.push({ type: "remove_pyq", pageIdx, pyqIdx, pyq: removed });
+          state.redoStack = [];
+          updateUndoRedoUI();
+          renderPageAnnots(pageIdx);
+          scheduleAutoSave();
+          showToast("Removed PYQ tag (Ctrl+Z to undo)");
+        }
+        closePyqInfoPopover();
+      };
+      acts.appendChild(remBtn);
+      pop.appendChild(acts);
+
+      const pw = Math.min(270, window.innerWidth - 16);
+      const left = clamp(clientX + 10, 8, window.innerWidth - pw - 8);
+      const top = clamp(clientY + 10, 58, window.innerHeight - 155);
+      pop.style.left = `${left}px`;
+      pop.style.top = `${top}px`;
+    }
+
     function renderPageHighlights(pageIdx) {
       const pg = document.getElementById(`pdf-page-${pageIdx}`);
       if (!pg) return;
@@ -4253,7 +4493,7 @@
     function attachPageInteraction(pg, pageIdx) {
       pg.addEventListener("mousedown", (e) => {
         if (e.button !== 0) return;
-        if (e.target.closest(".text-box-node") || e.target.closest(".margin-card") || e.target.closest(".hl-rect") || e.target.closest(".pyq-badge")) return;
+        if (e.target.closest(".text-box-node") || e.target.closest(".margin-card") || e.target.closest(".hl-rect") || e.target.closest(".pyq-badge") || e.target.closest(".box-resize-handle") || e.target.closest(".box-move-handle")) return;
         closeHlPopover();
         closeAllPopovers();
         if (state.toolMode === "eraser") return;
@@ -4315,9 +4555,43 @@
         const w = r[2] - r[0], h = r[3] - r[1];
         const nx = clamp(r[0] + dx, 0, 1 - w);
         const ny = clamp(r[1] + dy, 0, 1 - h);
-        _activeDrag.newRect = [nx, ny, nx + w, ny + h];
+        _activeDrag.newRect = [round5(nx), round5(ny), round5(nx + w), round5(ny + h)];
         _activeDrag.card.style.left = `${nx * 100}%`;
         _activeDrag.card.style.top = `${ny * 100}%`;
+      } else if (_activeDrag.type === "move_box") {
+        const rect = _activeDrag.pg.getBoundingClientRect();
+        const dx = (e.clientX - _activeDrag.startX) / rect.width;
+        const dy = (e.clientY - _activeDrag.startY) / rect.height;
+        const r = _activeDrag.origRect;
+        const w = r[2] - r[0], h = r[3] - r[1];
+        const nx = clamp(r[0] + dx, 0, 1 - w);
+        const ny = clamp(r[1] + dy, 0, 1 - h);
+        _activeDrag.newRect = [round5(nx), round5(ny), round5(nx + w), round5(ny + h)];
+        _activeDrag.el.style.left = `${nx * 100}%`;
+        _activeDrag.el.style.top = `${ny * 100}%`;
+      } else if (_activeDrag.type === "resize_box") {
+        const rect = _activeDrag.pg.getBoundingClientRect();
+        const dx = (e.clientX - _activeDrag.startX) / rect.width;
+        const dy = (e.clientY - _activeDrag.startY) / rect.height;
+        const r = _activeDrag.origRect;
+        const minW = _activeDrag.targetKind === "pyq" ? 0.035 : (_activeDrag.targetKind === "formula" ? 0.025 : 0.055);
+        const minH = _activeDrag.targetKind === "pyq" ? 0.016 : (_activeDrag.targetKind === "formula" ? 0.012 : 0.022);
+        const nw = clamp(_activeDrag.origW + dx, minW, 1 - r[0]);
+        const nh = clamp(_activeDrag.origH + dy, minH, 1 - r[1]);
+        _activeDrag.newRect = [round5(r[0]), round5(r[1]), round5(r[0] + nw), round5(r[1] + nh)];
+        _activeDrag.el.style.width = `${nw * 100}%`;
+        _activeDrag.el.style.height = `${nh * 100}%`;
+        if (_activeDrag.targetKind === "flowchart") {
+          _activeDrag.el.style.overflow = "auto";
+        } else if (_activeDrag.targetKind === "pyq") {
+          const ratio = clamp(nh / Math.max(0.016, _activeDrag.origH), 0.68, 2.6);
+          const nextFs = clamp((_activeDrag.origFontSize || 5.6) * ratio, 4.2, 16.0);
+          _activeDrag.newFontSize = Math.round(nextFs * 10) / 10;
+          _activeDrag.el.style.fontSize = `${Math.max(6.0, nextFs * state.zoom * 1.15)}px`;
+          _activeDrag.el.style.display = "flex";
+          _activeDrag.el.style.alignItems = "center";
+          _activeDrag.el.style.justifyContent = "center";
+        }
       }
     });
 
@@ -4377,6 +4651,60 @@
           const prev = [...d.origRect];
           fc.rect = d.newRect;
           state.undoStack.push({ type: "move_fc", pageIdx: d.pageIdx, fcIdx: d.fcIdx, prev, next: [...d.newRect] });
+          state.redoStack = [];
+          updateUndoRedoUI();
+          scheduleAutoSave();
+        }
+      } else if (d.type === "move_box") {
+        d.el.classList.remove("is-moving");
+        if (d.newRect) {
+          const a = state.annots[d.pageIdx];
+          if (d.targetKind === "formula" && a?.formulas?.[d.targetIdx]) {
+            const prev = [...d.origRect];
+            a.formulas[d.targetIdx] = d.newRect;
+            state.undoStack.push({ type: "move_box", pageIdx: d.pageIdx, targetKind: "formula", targetIdx: d.targetIdx, prev, next: [...d.newRect] });
+          } else if (d.targetKind === "textbox" && a?.textboxes?.[d.targetIdx]) {
+            const prev = [...d.origRect];
+            a.textboxes[d.targetIdx].rect = d.newRect;
+            state.undoStack.push({ type: "move_box", pageIdx: d.pageIdx, targetKind: "textbox", targetIdx: d.targetIdx, prev, next: [...d.newRect] });
+          }
+          state.redoStack = [];
+          updateUndoRedoUI();
+          scheduleAutoSave();
+        }
+      } else if (d.type === "resize_box") {
+        d.el.classList.remove("is-resizing");
+        if (d.newRect) {
+          const a = state.annots[d.pageIdx];
+          const act = {
+            type: "resize_box",
+            pageIdx: d.pageIdx,
+            targetKind: d.targetKind,
+            targetIdx: d.targetIdx,
+            prev: [...d.origRect],
+            next: [...d.newRect],
+            prevCustomSized: d.origCustomSized,
+            nextCustomSized: true,
+          };
+          if (d.targetKind === "flowchart" && a?.flowcharts?.[d.targetIdx]) {
+            a.flowcharts[d.targetIdx].rect = d.newRect;
+            a.flowcharts[d.targetIdx].customSized = true;
+            state.undoStack.push(act);
+          } else if (d.targetKind === "textbox" && a?.textboxes?.[d.targetIdx]) {
+            a.textboxes[d.targetIdx].rect = d.newRect;
+            state.undoStack.push(act);
+          } else if (d.targetKind === "formula" && a?.formulas?.[d.targetIdx]) {
+            a.formulas[d.targetIdx] = d.newRect;
+            state.undoStack.push(act);
+          } else if (d.targetKind === "pyq" && a?.pyqs?.[d.targetIdx]) {
+            const pq = a.pyqs[d.targetIdx];
+            act.prevFontSize = pq.fontsize;
+            act.nextFontSize = d.newFontSize || pq.fontsize || 5.6;
+            pq.rect = d.newRect;
+            pq.customSized = true;
+            pq.fontsize = act.nextFontSize;
+            state.undoStack.push(act);
+          }
           state.redoStack = [];
           updateUndoRedoUI();
           scheduleAutoSave();
@@ -4445,6 +4773,80 @@
       });
     }
 
+    function attachBoxResizeHandle(pg, pageIdx, targetKind, targetIdx, el, origRect, opts = {}) {
+      const h = document.createElement("div");
+      h.className = "box-resize-handle";
+      if (targetKind === "formula") {
+        h.onmouseenter = () => el.classList.add("handle-hover");
+        h.onmouseleave = () => el.classList.remove("handle-hover");
+      }
+      h.onclick = (e) => e.stopPropagation();
+      h.ondblclick = (e) => e.stopPropagation();
+      h.onmousedown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        closePyqInfoPopover();
+        const pgRect = pg.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const liveRect = [...origRect];
+        // Use rendered visual height for auto-sized cards/badges so resize starts smoothly with zero jump
+        const origW = Math.max(0.01, elRect.width / Math.max(1, pgRect.width));
+        const origH = Math.max(0.01, elRect.height / Math.max(1, pgRect.height));
+        el.classList.add("is-resizing");
+        _activeDrag = {
+          type: "resize_box",
+          pg,
+          pageIdx,
+          targetKind,
+          targetIdx,
+          el,
+          startX: e.clientX,
+          startY: e.clientY,
+          origRect: liveRect,
+          origW,
+          origH,
+          origCustomSized: Boolean(opts.customSized),
+          origFontSize: opts.fontSize || 5.6,
+          newRect: null,
+          newFontSize: null,
+        };
+      };
+      el.appendChild(h);
+    }
+
+    function attachBoxMoveHandle(pg, pageIdx, targetKind, targetIdx, el, origRect) {
+      const mh = document.createElement("div");
+      mh.className = "box-move-handle";
+      mh.textContent = "✥";
+      if (targetKind === "formula") {
+        mh.onmouseenter = () => el.classList.add("handle-hover");
+        mh.onmouseleave = () => el.classList.remove("handle-hover");
+      }
+      mh.onclick = (e) => e.stopPropagation();
+      mh.ondblclick = (e) => e.stopPropagation();
+      mh.onmousedown = (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const liveRect = [...origRect];
+        el.classList.add("is-moving");
+        _activeDrag = {
+          type: "move_box",
+          pg,
+          pageIdx,
+          targetKind,
+          targetIdx,
+          el,
+          startX: e.clientX,
+          startY: e.clientY,
+          origRect: liveRect,
+          newRect: null,
+        };
+      };
+      el.appendChild(mh);
+    }
+
     function renderPageAnnots(pageIdx) {
       const pg = document.getElementById(`pdf-page-${pageIdx}`);
       if (!pg) return;
@@ -4455,15 +4857,17 @@
       const a = state.annots[pageIdx];
       if (!a) return;
 
-      for (const r of a.formulas || []) {
+      (a.formulas || []).forEach((r, formIdx) => {
         const div = document.createElement("div");
         div.className = "formula-rect";
         div.style.left = `${r[0] * 100}%`;
         div.style.top = `${r[1] * 100}%`;
         div.style.width = `${(r[2] - r[0]) * 100}%`;
         div.style.height = `${(r[3] - r[1]) * 100}%`;
+        attachBoxMoveHandle(pg, pageIdx, "formula", formIdx, div, r);
+        attachBoxResizeHandle(pg, pageIdx, "formula", formIdx, div, r);
         layer.appendChild(div);
-      }
+      });
       for (const pt of a.checks || []) {
         const ck = document.createElement("div");
         ck.className = "check-mark";
@@ -4492,13 +4896,17 @@
         b.className = "pyq-badge" + exCls;
         b.dataset.pyqIdx = String(pyqIdx);
         b.textContent = p.text || "";
-        b.title = (p.lineRects && p.lineRects.length)
-          ? `${examTitle} — click or hover to highlight NCERT question lines (right-click to remove)`
-          : `${examTitle} tag (right-click to remove)`;
+        // No native title attribute (avoids small white hover tooltip); info box opens on double-click
         b.style.left = `${pr[0] * 100}%`;
         b.style.top = `${pr[1] * 100}%`;
         b.style.width = `${(pr[2] - pr[0]) * 100}%`;
-        b.style.fontSize = `${Math.max(6.5, (p.fontsize || 5.6) * state.zoom * 1.15)}px`;
+        if (p.customSized) {
+          b.style.height = `${(pr[3] - pr[1]) * 100}%`;
+          b.style.display = "flex";
+          b.style.alignItems = "center";
+          b.style.justifyContent = "center";
+        }
+        b.style.fontSize = `${Math.max(6.0, (p.fontsize || 5.6) * state.zoom * 1.15)}px`;
         b.onmouseenter = () => setPyqPairActive(layer, pyqIdx, true);
         b.onmouseleave = () => setPyqPairActive(layer, pyqIdx, false);
         b.onclick = (e) => {
@@ -4508,9 +4916,15 @@
           if (firstOl) firstOl.scrollIntoView({ behavior: "smooth", block: "center" });
           setTimeout(() => setPyqPairActive(layer, pyqIdx, false), 1400);
         };
+        b.ondblclick = (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          openPyqInfoPopover(pageIdx, pyqIdx, p, exam, examTitle, e.clientX, e.clientY);
+        };
         b.oncontextmenu = (e) => {
           e.preventDefault();
           e.stopPropagation();
+          closePyqInfoPopover();
           const removed = a.pyqs.splice(pyqIdx, 1)[0];
           if (removed) {
             state.undoStack.push({ type: "remove_pyq", pageIdx, pyqIdx, pyq: removed });
@@ -4521,6 +4935,7 @@
             showToast("Removed PYQ tag (Ctrl+Z to undo)");
           }
         };
+        attachBoxResizeHandle(pg, pageIdx, "pyq", pyqIdx, b, pr, { customSized: p.customSized, fontSize: p.fontsize || 5.6 });
         layer.appendChild(b);
       });
       (a.flowcharts || []).forEach((f, fcIdx) => {
@@ -4531,18 +4946,23 @@
         card.style.left = `${fr[0] * 100}%`;
         card.style.top = `${fr[1] * 100}%`;
         card.style.width = `${(fr[2] - fr[0]) * 100}%`;
+        if (f.customSized) {
+          card.style.height = `${(fr[3] - fr[1]) * 100}%`;
+          card.style.overflow = "auto";
+        }
         card.style.fontSize = `${Math.max(7.2, 7.6 * state.zoom)}px`;
         card.onmousedown = (e) => {
-          if (e.button !== 0) return;
+          if (e.button !== 0 || e.target.closest(".box-resize-handle")) return;
           e.stopPropagation();
           _activeDrag = {
             type: "flowchart", pg, pageIdx, fcIdx, card,
             startX: e.clientX, startY: e.clientY, origRect: [...fr], newRect: null,
           };
         };
+        attachBoxResizeHandle(pg, pageIdx, "flowchart", fcIdx, card, fr, { customSized: f.customSized });
         layer.appendChild(card);
       });
-      for (const tb of a.textboxes || []) {
+      (a.textboxes || []).forEach((tb, tbIdx) => {
         const r = tb.rect || [0.1, 0.1, 0.38, 0.2];
         const node = document.createElement("div");
         node.className = "text-box-node" + (state.selectedTbId === tb.id ? " selected" : "");
@@ -4566,8 +4986,10 @@
         del.onclick = (e) => { e.stopPropagation(); removeTextBoxItem(pageIdx, tb.id); };
         node.appendChild(ta);
         node.appendChild(del);
+        attachBoxMoveHandle(pg, pageIdx, "textbox", tbIdx, node, r);
+        attachBoxResizeHandle(pg, pageIdx, "textbox", tbIdx, node, r);
         tbLayer.appendChild(node);
-      }
+      });
       for (const mkKey of ["underlines", "strikethroughs"]) {
         const isStrike = mkKey === "strikethroughs";
         (a[mkKey] || []).forEach((mk, mkIdx) => {
@@ -4672,6 +5094,26 @@
         const fc = state.annots[act.pageIdx]?.flowcharts?.[act.fcIdx];
         if (fc) fc.rect = [...act.prev];
         renderPageAnnots(act.pageIdx);
+      } else if (act.type === "move_box") {
+        const a = state.annots[act.pageIdx];
+        if (act.targetKind === "formula" && a?.formulas?.[act.targetIdx]) a.formulas[act.targetIdx] = [...act.prev];
+        else if (act.targetKind === "textbox" && a?.textboxes?.[act.targetIdx]) a.textboxes[act.targetIdx].rect = [...act.prev];
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "resize_box") {
+        const a = state.annots[act.pageIdx];
+        if (act.targetKind === "flowchart" && a?.flowcharts?.[act.targetIdx]) {
+          a.flowcharts[act.targetIdx].rect = [...act.prev];
+          a.flowcharts[act.targetIdx].customSized = Boolean(act.prevCustomSized);
+        } else if (act.targetKind === "textbox" && a?.textboxes?.[act.targetIdx]) {
+          a.textboxes[act.targetIdx].rect = [...act.prev];
+        } else if (act.targetKind === "formula" && a?.formulas?.[act.targetIdx]) {
+          a.formulas[act.targetIdx] = [...act.prev];
+        } else if (act.targetKind === "pyq" && a?.pyqs?.[act.targetIdx]) {
+          a.pyqs[act.targetIdx].rect = [...act.prev];
+          a.pyqs[act.targetIdx].customSized = Boolean(act.prevCustomSized);
+          if (act.prevFontSize) a.pyqs[act.targetIdx].fontsize = act.prevFontSize;
+        }
+        renderPageAnnots(act.pageIdx);
       } else if (act.type === "add_pyq") {
         const arr = state.annots[act.pageIdx]?.pyqs;
         if (arr) {
@@ -4729,6 +5171,26 @@
       } else if (act.type === "move_fc") {
         const fc = state.annots[act.pageIdx]?.flowcharts?.[act.fcIdx];
         if (fc) fc.rect = [...act.next];
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "move_box") {
+        const a = state.annots[act.pageIdx];
+        if (act.targetKind === "formula" && a?.formulas?.[act.targetIdx]) a.formulas[act.targetIdx] = [...act.next];
+        else if (act.targetKind === "textbox" && a?.textboxes?.[act.targetIdx]) a.textboxes[act.targetIdx].rect = [...act.next];
+        renderPageAnnots(act.pageIdx);
+      } else if (act.type === "resize_box") {
+        const a = state.annots[act.pageIdx];
+        if (act.targetKind === "flowchart" && a?.flowcharts?.[act.targetIdx]) {
+          a.flowcharts[act.targetIdx].rect = [...act.next];
+          a.flowcharts[act.targetIdx].customSized = Boolean(act.nextCustomSized);
+        } else if (act.targetKind === "textbox" && a?.textboxes?.[act.targetIdx]) {
+          a.textboxes[act.targetIdx].rect = [...act.next];
+        } else if (act.targetKind === "formula" && a?.formulas?.[act.targetIdx]) {
+          a.formulas[act.targetIdx] = [...act.next];
+        } else if (act.targetKind === "pyq" && a?.pyqs?.[act.targetIdx]) {
+          a.pyqs[act.targetIdx].rect = [...act.next];
+          a.pyqs[act.targetIdx].customSized = Boolean(act.nextCustomSized);
+          if (act.nextFontSize) a.pyqs[act.targetIdx].fontsize = act.nextFontSize;
+        }
         renderPageAnnots(act.pageIdx);
       } else if (act.type === "add_pyq") {
         if (!state.annots[act.pageIdx]) state.annots[act.pageIdx] = { formulas: [], checks: [], pyqs: [], flowcharts: [], textboxes: [] };
@@ -5737,15 +6199,24 @@
       const res = await window.pywebview.api.check_for_updates({ update_repo: repo, update_url: url });
       const hasUpd = Boolean(res && res.ok && (res.update_available ?? res.has_update));
       const nextVer = (res && (res.latest_version || res.remote_version)) || "";
+      const pendCnt = Number(res?.pending_count || (hasUpd ? 1 : 0));
+      const isMulti = hasUpd && pendCnt > 1;
       if (hasUpd) {
         _pendingUpdateInfo = res;
         document.getElementById("updateBadgeDot").style.display = "inline-block";
-        document.getElementById("updateBtnLabel").textContent = `v${nextVer}`;
-        document.getElementById("installUpdBtn").style.display = "inline-flex";
-        card.innerHTML = `<b>Update available: v${escapeHtml(nextVer)}</b><br/>${escapeHtml(res.notes || "")}`;
+        document.getElementById("updateBtnLabel").textContent = isMulti ? `v${nextVer} (+${pendCnt - 1})` : `v${nextVer}`;
+        const instBtn = document.getElementById("installUpdBtn");
+        instBtn.style.display = "inline-flex";
+        instBtn.textContent = isMulti ? `Update All (${pendCnt}) → v${nextVer}` : "Install Update";
+        if (isMulti) {
+          card.innerHTML = `<b>${pendCnt} updates available (v${escapeHtml(state.appVersion)} → v${escapeHtml(nextVer)})</b><div style="font-size:10.5px;color:var(--text-muted);margin:2px 0 4px;">All pending versions will install together in one go.</div><div style="white-space:pre-wrap;max-height:130px;overflow-y:auto;padding-right:2px;">${escapeHtml(res.notes || "")}</div>`;
+        } else {
+          card.innerHTML = `<b>Update available: v${escapeHtml(nextVer)}</b><div style="white-space:pre-wrap;max-height:130px;overflow-y:auto;margin-top:3px;">${escapeHtml(res.notes || "")}</div>`;
+        }
       } else if (res && res.ok) {
         document.getElementById("updateBadgeDot").style.display = "none";
         document.getElementById("installUpdBtn").style.display = "none";
+        document.getElementById("updateBtnLabel").textContent = `v${state.appVersion}`;
         if (!silent) card.textContent = `You're up to date (v${state.appVersion}).`;
       } else if (!silent) {
         card.textContent = res?.error || "Could not check for updates.";
@@ -6131,6 +6602,8 @@
       const res = await window.pywebview.api.start_update_download({
         download_url: _pendingUpdateInfo.download_url,
         sha256: _pendingUpdateInfo.sha256,
+        pending_count: _pendingUpdateInfo.pending_count || 1,
+        latest_version: _pendingUpdateInfo.latest_version || "",
       });
       if (res && res.error) onUpdateError(res.error);
     };
@@ -6164,7 +6637,7 @@
       m.addEventListener("click", (e) => { if (e.target === m) m.classList.remove("open"); });
     });
     document.addEventListener("click", (e) => {
-      if (!e.target.closest(".popover") && !e.target.closest("#openMenuBtn") && !e.target.closest("#themeStudioBtn") && !e.target.closest("#autoHighlightBtn") && !e.target.closest("#apiSettingsBtn") && !e.target.closest("#welcomeApiBtn") && !e.target.closest("#managePagesBtn") && !e.target.closest("#updateToolBtn") && !e.target.closest("#hlPopover")) {
+      if (!e.target.closest(".popover") && !e.target.closest("#openMenuBtn") && !e.target.closest("#themeStudioBtn") && !e.target.closest("#autoHighlightBtn") && !e.target.closest("#apiSettingsBtn") && !e.target.closest("#welcomeApiBtn") && !e.target.closest("#managePagesBtn") && !e.target.closest("#updateToolBtn") && !e.target.closest("#hlPopover") && !e.target.closest("#pyqInfoPopover")) {
         closeAllPopovers();
       }
     });

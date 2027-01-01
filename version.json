@@ -1,7 +1,7 @@
 {
   "app_name": "SpectraStudy",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "github_repo": "aarush230908-lgtm/SpectraStudy",
   "manifest_url": "",
-  "release_notes": "Added JEE Main PYQ tagging & outlining for Chemistry and Physics (subject-smart Auto mode plus NEET / JEE Main / Both override, rose/blue/violet badges & dashed line outlines across viewer, PDF export/re-import, Revision Sheet PDF, and Interactive HTML, and NEET / JEE Main chips in + PYQ popover); added Desktop 'SpectraStudy Exports' folder with the new custom SpectraStudy folder icon and untinted SpectraStudy logo branding in all exported files; guaranteed all highlights render in Interactive HTML with an All Highlights Index; fixed reopen highlight misalignment (no accidental Legend pages in saved library PDFs, auto-heals corrupted library PDFs on load, clears stale undo/redo on page edits)."
+  "release_notes": "Added individual corner resize handles for Mnemonic boxes, Flowchart cards, Text boxes, Formula boxes, and PYQ badges (plus move handles on Formula & Text boxes, Undo/Redo, and exact custom size preservation in Annotated PDF & Interactive HTML exports); removed the small white native hover tooltip box from NEET & JEE Main PYQ badges and moved the info box to double-click; upgraded the auto-updater so whenever more than 1 version update is pending, all missed versions and changelogs are combined and updated together in one go."
 }
